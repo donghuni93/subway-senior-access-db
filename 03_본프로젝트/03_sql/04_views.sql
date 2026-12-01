@@ -208,7 +208,8 @@ WHERE r.run_id = (SELECT MAX(run_id) FROM cluster_run);
 
 -- ───────────── ver2. 2026 고령 이용 추정 (2026 노인 승하차 실측 자료는 없다)
 -- 서울 고령 인구 비율. 원천(행정안전부 15108072)이 10세 단위라 65세 이상은 "60대의 절반 + 70세 이상"으로 근사한다.
---   계산할 수 있는 값이라 테이블에 저장하지 않고 뷰에서 구한다. 60세 이상·70세 이상 비율은 근사의 민감도 확인용이다.
+--   계산할 수 있는 값이라 테이블에 저장하지 않고 뷰에서 구한다(유도 속성, 04장 p.19). 60세 이상·70세 이상 비율은 근사의 민감도 확인용이다.
+--   고령화 보정과 65세 근사는 [강의 범위 밖: 모델 일반 지식](추적표 6-21)이다.
 CREATE OR REPLACE VIEW v_senior_ratio AS
 SELECT base_ym, pop_total, pop_60s, pop_70plus,
        (pop_60s / 2 + pop_70plus) / pop_total AS share_65_approx,
@@ -231,13 +232,15 @@ CROSS JOIN (SELECT AVG(share_65_approx) AS s65, AVG(share_60plus) AS s60, AVG(sh
 --   × 2025 같은 역사·요일구분의 [그 시간대 노인 평균 ÷ 하루 전체 평균](ridership_profile) × 그 달의 고령화 배율.
 --   2025 시간대 패턴을 빌려 쓰는 근거: 2025 vs 2026 같은 달 역별 시간대 모양 상관 중앙값 0.999(04_결과/csv/검증/).
 --   2026 요일구분은 토·일만 주말로 본다(2026 공휴일은 반영하지 않은 근사). 그 달의 배율이 아직 없으면 가장 최근 달 배율을 쓴다.
---   조인·집계·뷰(07장 p.63-69, p.70-76, p.107-110)로만 계산한다.
+--   조인·집계·뷰(07장 p.63-69, p.70-76, p.107-110)에 MySQL 함수(IF, COALESCE, DAYOFWEEK, DATE_FORMAT, ROUND)와
+--   FROM 절 부속 질의문을 더해 계산한다(추적표 6-10, 6-17). 다른 해의 비율을 빌려 쓰는 추정 방법 자체는
+--   [강의 범위 밖: 모델 일반 지식](추적표 6-20)이다.
 CREATE OR REPLACE VIEW v_senior_est_hour AS
 SELECT d.complex_id, d.ride_date, p.hour_slot, d.day_type,
        d.n_all                                                       AS day_all_2026,
        ROUND(d.n_all * p.avg_senior / t.day_avg_all, 1)              AS est_senior_raw,  -- 보정 전
        ROUND(d.n_all * p.avg_senior / t.day_avg_all
-             * COALESCE(f.factor, (SELECT factor FROM v_aging_factor ORDER BY base_ym DESC LIMIT 1)), 1) AS est_senior
+             * COALESCE(f.factor, (SELECT factor FROM v_aging_factor WHERE base_ym = (SELECT MAX(base_ym) FROM v_aging_factor))), 1) AS est_senior
 FROM (SELECT s.complex_id, r.ride_date,
              IF(DAYOFWEEK(r.ride_date) IN (1, 7), '주말', '평일') AS day_type,
              SUM(COALESCE(r.board_all, 0) + COALESCE(r.alight_all, 0)) AS n_all
