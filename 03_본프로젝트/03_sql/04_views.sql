@@ -117,7 +117,88 @@ JOIN v_station v USING (station_no)
 WHERE x.last_seen_at = (SELECT MAX(run_at) FROM load_log WHERE source = 'exit_closure' AND result = 'ok')
   AND (x.end_date IS NULL OR x.end_date >= CURDATE());
 
--- 최신 군집 분석 결과 (군집 이름은 cluster_type에서 조인)
+-- ───────────── 질문 3. 접근성(계단 없는 경로)이 끊기기 쉬운 역사와 우선 관리 역사
+-- 무장애 경로 단절 구간: 역사의 엘리베이터(EV)가 '모두' 동시에 비가동인 구간.
+--   관계대수 디비전(06장 p.36-38)의 생각이다: 어떤 시각 t에 비가동인 EV 집합이 그 역사의 EV 전체를 포함하면 단절이다.
+--   SQL에서는 EV 비가동 구간끼리 시각 조건(b.start_at <= a.start_at < b.until_at)으로 세타 조인(06장 p.32-33)하고,
+--   시각 a.start_at마다 겹친 EV 수를 세어(GROUP BY) 역사의 EV 수와 같은 그룹만 HAVING으로 남긴다(07장 p.63-69).
+--   단절은 마지막으로 멈춘 EV의 시작 시각(a.start_at)에 시작하고, 그때 멈춰 있던 EV 중 가장 먼저 복구된 시각에 끝난다.
+--   디비전 연산을 직접 쓴 것이 아니라 '모두'라는 조건을 개수 비교(COUNT = 역사의 EV 수)로 옮긴 것이다.
+--   같은 비가동 구간을 a, b로 두 번 쓰는 자기 조인, FROM 절 부속 질의문, COALESCE, JOIN … ON 형태는
+--   강의 예제에 없다 [강의 범위 밖: 모델 일반 지식].
+--   수집 공백에 걸친 구간은 공백 동안도 비가동으로 치므로, 단절 시간(hours)도 같은 가정 위의 값이다.
+--   비가동 구간은 시작 시각을 아는지와 관계없이 모두 쓴다(관측된 비가동은 사실이다). 시작을 모르는 구간에서 시작한
+--   단절은 cut_start_known = 0이다. 마지막 수집 시각에 막 시작한(길이 0) 구간은 겹침 조건을 만족하지 않아 빠진다.
+CREATE OR REPLACE VIEW v_ev_cut AS
+SELECT a.complex_id, a.complex_nm, n.n_ev,
+       a.start_at                                                      AS cut_start,
+       MIN(b.until_at)                                                 AS cut_end,
+       ROUND(TIMESTAMPDIFF(MINUTE, a.start_at, MIN(b.until_at)) / 60, 1) AS hours,
+       MIN(b.ongoing)                                                  AS ongoing,       -- 1: 지금도 모든 EV가 비가동
+       MIN(a.start_known)                                              AS cut_start_known
+FROM (SELECT o.*, COALESCE(o.end_at, p.last_at) AS until_at
+      FROM v_outage o CROSS JOIN v_collect_period p WHERE o.kind = 'EV') a
+JOIN (SELECT o.*, COALESCE(o.end_at, p.last_at) AS until_at
+      FROM v_outage o CROSS JOIN v_collect_period p WHERE o.kind = 'EV') b
+  ON b.complex_id = a.complex_id AND b.start_at <= a.start_at AND a.start_at < b.until_at
+JOIN (SELECT s.complex_id, COUNT(*) AS n_ev
+      FROM elevator e JOIN station s USING (station_no)
+      WHERE e.kind = 'EV' GROUP BY s.complex_id) n
+  ON n.complex_id = a.complex_id
+GROUP BY a.complex_id, a.complex_nm, n.n_ev, a.start_at
+HAVING COUNT(DISTINCT b.elevator_no) = n.n_ev;
+
+-- 역사별 우선 관리 지표와 등급(질문 3). 모든 역사가 한 행씩 나오도록 station_complex 기준 외부 조인(07장 p.77-79)한다.
+--   관측 비가동(ev_hours_obs 등)은 시작 시각을 아는지와 관계없이 수집 기간 안에서 비가동으로 관측된 시간이다.
+--   시작을 모르는 구간도 넣는 이유: 우선 관리는 '수집 기간 동안 접근성이 얼마나 끊겼나'를 보는 것이고, 수집 전부터
+--   이어진 장기 보수는 그 기간 내내 실제로 멈춰 있었다. 시작을 모르면 수집 기간 밖의 시간을 모를 뿐 관측 시간은 정확하다.
+--   (발생 빈도·MTTR 통계인 질문 2는 계속 start_known = 1만 쓴다.) 수집 공백에 걸친 구간은 공백 동안도 비가동으로 친다.
+--   등급(CASE는 [강의 범위 밖: 모델 일반 지식]. 관계대수 합집합(06장 p.12)의 생각으로 조건마다 SELECT를 나눠 합쳐도
+--   같은 결과이나, SQL의 UNION 구문은 강의에 없다)
+--     1 무장애 경로 단절: 수집 기간 중 역사의 EV가 모두 동시에 멈춘 적이 있음(v_ev_cut)
+--     2 단일 장애점: EV가 1대 이하(1대면 그 1대가 멈추는 순간 단절, 0대는 승강기 자료에 EV 기록이 없음)
+--     3 EV 비가동 발생   4 에스컬레이터(ES)만 비가동 발생   5 관측된 비가동 없음
+--   정렬(우선 관리 순서, 03_queries.sql Q3-4): grade, ev_hours_per_ev DESC, senior_weekday DESC
+CREATE OR REPLACE VIEW v_priority AS
+SELECT c.complex_id, c.complex_nm,
+       COALESCE(e.n_ev, 0)                                     AS n_ev,
+       COALESCE(e.n_es, 0)                                     AS n_es,
+       COALESCE(k.n_cut, 0)                                    AS n_cut,
+       COALESCE(k.cut_hours, 0)                                AS cut_hours,
+       COALESCE(x.n_ev_outage, 0)                              AS n_ev_outage,
+       COALESCE(x.ev_hours_obs, 0)                             AS ev_hours_obs,
+       ROUND(COALESCE(x.ev_hours_obs, 0) / NULLIF(e.n_ev, 0), 1) AS ev_hours_per_ev,
+       COALESCE(x.n_es_outage, 0)                              AS n_es_outage,
+       COALESCE(x.es_hours_obs, 0)                             AS es_hours_obs,
+       COALESCE(x.n_down_ev_now, 0)                            AS n_down_ev_now,
+       d.senior_weekday,
+       CASE WHEN k.n_cut > 0                     THEN 1
+            WHEN COALESCE(e.n_ev, 0) <= 1        THEN 2
+            WHEN x.n_ev_outage > 0               THEN 3
+            WHEN x.n_es_outage > 0               THEN 4
+            ELSE 5 END                                         AS grade,
+       CASE WHEN k.n_cut > 0                     THEN '무장애 경로 단절 발생'
+            WHEN COALESCE(e.n_ev, 0) = 0         THEN '단일 장애점(엘리베이터 기록 없음)'
+            WHEN e.n_ev = 1                      THEN '단일 장애점(엘리베이터 1대)'
+            WHEN x.n_ev_outage > 0               THEN '엘리베이터 비가동 발생'
+            WHEN x.n_es_outage > 0               THEN '에스컬레이터만 비가동'
+            ELSE '관측된 비가동 없음' END                       AS grade_nm
+FROM station_complex c
+LEFT JOIN (SELECT s.complex_id, SUM(el.kind = 'EV') AS n_ev, SUM(el.kind = 'ES') AS n_es
+           FROM elevator el JOIN station s USING (station_no) GROUP BY s.complex_id) e
+       ON e.complex_id = c.complex_id
+LEFT JOIN (SELECT complex_id,
+                  SUM(kind = 'EV') AS n_ev_outage, SUM(IF(kind = 'EV', hours, 0)) AS ev_hours_obs,
+                  SUM(kind = 'ES') AS n_es_outage, SUM(IF(kind = 'ES', hours, 0)) AS es_hours_obs,
+                  SUM(kind = 'EV' AND ongoing = 1) AS n_down_ev_now
+           FROM v_outage GROUP BY complex_id) x
+       ON x.complex_id = c.complex_id
+LEFT JOIN (SELECT complex_id, COUNT(*) AS n_cut, SUM(hours) AS cut_hours FROM v_ev_cut GROUP BY complex_id) k
+       ON k.complex_id = c.complex_id
+LEFT JOIN v_complex_demand d ON d.complex_id = c.complex_id;
+
+-- 부록(참고 분석). 최신 군집 분석 결과 — 질문 3의 답이 아니라 역사 유형을 요약한 참고 자료다.
+--   cluster_result.priority_rank·priority_score는 군집 회차의 가중합 점수이고, 질문 3의 우선 관리 순서는 v_priority를 쓴다. (군집 이름은 cluster_type에서 조인)
 CREATE OR REPLACE VIEW v_cluster_latest AS
 SELECT r.run_id, r.complex_id, c.complex_nm, r.cluster_no, t.cluster_nm, r.priority_rank, r.priority_score
 FROM cluster_result r

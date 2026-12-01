@@ -1,4 +1,4 @@
--- 핵심 질의 (질문 1·2·3, 출입구 안내). 사용자 입력은 @변수로 두었고, 대시보드(05_코드/db.py)는 같은 질의를 매개변수(%s)로 실행한다.
+-- 핵심 질의 (질문 1·2·3, 출입구 안내, 부록 군집). 사용자 입력은 @변수로 두었고, 대시보드(05_코드/db.py)는 같은 질의를 매개변수(%s)로 실행한다.
 -- 실행: mysql --login-path=endb subway_access_db < 03_sql/03_queries.sql   (뷰는 03_sql/04_views.sql을 먼저 실행)
 -- 한계(시간 불일치): 이용 프로필(ridership_profile, 승하차)은 2025년 자료이고 비가동(outage)은 2026년 11월부터
 --   수집한 자료다. 비가동과 노인 이용을 잇는 값(Q2-1, Q2-3의 영향 규모)은 '2025년의 같은 요일구분·시간대 평균이
@@ -182,8 +182,46 @@ WHERE o.n_outage > 0 OR o.complex_id = @complex_id
 ORDER BY selected DESC, ev_per_elevator_week DESC, es_per_elevator_week DESC
 LIMIT 21;
 
--- ───────────── 질문 3. 역 유형과 우선 관리 역 (군집 결과는 05_코드/analysis.py가 CLUSTER_RESULT에 저장)
--- Q3-1 군집별 역사 수와 평균 지표
+-- ───────────── 질문 3. 접근성(계단 없는 경로)이 끊기기 쉬운 역사와 우선 관리 역사는 어디인가?
+-- 답은 뷰 v_ev_cut(단절 구간)·v_priority(역사별 지표·등급)와 아래 SQL로만 구한다(04_views.sql 설명 참고).
+-- 관측 비가동은 시작 시각을 아는지와 관계없이 수집 기간 안에서 관측된 시간이다(질문 2의 빈도·MTTR 통계와 기준이 다름).
+-- Q3-1 무장애 경로 단절 구간: 역사의 엘리베이터가 모두 동시에 비가동이던 구간(디비전, 06장 p.36-38)
+SELECT complex_nm, n_ev, cut_start, cut_end, hours, ongoing, cut_start_known
+FROM v_ev_cut
+ORDER BY hours DESC;
+
+-- Q3-2 단일 장애점: 엘리베이터가 1대 이하인 역사(외부 조인으로 승강기 기록이 없는 역사도 포함, 07장 p.77-79)
+SELECT complex_nm, n_ev, n_es, n_ev_outage, ev_hours_obs, ROUND(senior_weekday, 0) AS senior_weekday
+FROM v_priority
+WHERE n_ev <= 1
+ORDER BY n_ev, senior_weekday DESC;
+
+-- Q3-3 등급별 역사 수와 평균 지표(GROUP BY, 07장 p.63-69)
+SELECT grade, grade_nm, COUNT(*) AS n_complex,
+       ROUND(AVG(ev_hours_per_ev), 1) AS avg_ev_hours_per_ev,
+       ROUND(AVG(senior_weekday), 0) AS avg_senior_weekday
+FROM v_priority
+GROUP BY grade, grade_nm
+ORDER BY grade;
+
+-- Q3-4 우선 관리 역사 상위 20: 등급 → 엘리베이터 1대당 관측 비가동 시간 → 평일 노인 이동 순(ORDER BY, 07장 p.52-54)
+--      가중치 점수를 쓰지 않으므로 순서는 위 세 기준만으로 설명된다. 등급의 뜻은 grade_nm 열에 있다.
+--      EV 기록이 없는 역사(n_ev = 0)는 ev_hours_per_ev가 NULL이다. MySQL은 NULL을 가장 작은 값으로 보아 DESC에서 맨 뒤에 두지만,
+--      강의는 내림차순에서 널을 맨 먼저 출력한다고 설명한다(07장 p.52). MySQL과 강의의 차이다.
+SELECT complex_nm, grade, grade_nm, n_ev, n_cut, cut_hours, n_ev_outage, ev_hours_per_ev,
+       n_down_ev_now, ROUND(senior_weekday, 0) AS senior_weekday
+FROM v_priority
+ORDER BY grade, ev_hours_per_ev DESC, senior_weekday DESC, complex_id
+LIMIT 20;
+
+-- Q3-5 선택한 역사의 등급과 이유
+SELECT complex_nm, grade, grade_nm, n_ev, n_es, n_cut, cut_hours, n_ev_outage, ev_hours_obs, ev_hours_per_ev,
+       n_es_outage, es_hours_obs, n_down_ev_now, ROUND(senior_weekday, 0) AS senior_weekday
+FROM v_priority
+WHERE complex_id = @complex_id;
+
+-- ───────────── 부록(참고 분석). 역사 유형 군집 — 질문 3의 답이 아니다(군집 결과는 05_코드/analysis.py가 CLUSTER_RESULT에 저장)
+-- A-1 군집별 역사 수와 평균 지표
 SELECT r.cluster_no, r.cluster_nm, COUNT(*) AS n_complex,
        ROUND(AVG(f.senior_weekday), 0) AS senior_weekday, ROUND(AVG(f.senior_pct), 1) AS senior_pct,
        ROUND(AVG(f.vertical_m), 1) AS vertical_m, ROUND(AVG(f.outage_hours_per_elevator), 2) AS outage_h_per_elev
@@ -191,7 +229,7 @@ FROM v_cluster_latest r JOIN v_complex_features f USING (complex_id)
 GROUP BY r.cluster_no, r.cluster_nm
 ORDER BY r.cluster_no;
 
--- Q3-2 우선 관리 역사 상위 15
+-- A-2 군집 회차의 가중합 점수 상위 15(참고). 질문 3의 우선 관리 순서는 Q3-4다
 SELECT r.priority_rank, r.complex_nm, r.cluster_nm, r.priority_score,
        f.senior_weekday, f.vertical_m, f.n_ev, f.outage_hours, f.n_down_now
 FROM v_cluster_latest r JOIN v_complex_features f USING (complex_id)

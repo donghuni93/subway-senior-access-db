@@ -146,6 +146,55 @@ def test_outage_stats_use_known_start_only():
     assert len(db.load_log(5)) <= 5
 
 
+def test_ev_cut_matches_interval_intersection():
+    """v_ev_cut(SQL)을 파이썬 구간 교집합으로 다시 계산해 대조한다(질문 3 손계산 대조).
+
+    역사의 EV 비가동 구간마다 시작 시각 t에서 비가동인 EV 집합이 그 역사의 EV 전체와 같으면 단절이고,
+    끝은 그때 멈춰 있던 구간 중 가장 이른 종료(진행 중이면 마지막 수집 시각)다.
+    """
+    last_at = pd.Timestamp(db.collect_period()["last_at"])
+    o = db.query("SELECT complex_id, elevator_no, start_at, end_at FROM v_outage WHERE kind = 'EV'")
+    o["until"] = pd.to_datetime(o.end_at).fillna(last_at)
+    o["start_at"] = pd.to_datetime(o.start_at)
+    n_ev = db.query("SELECT s.complex_id, COUNT(*) AS n FROM elevator e JOIN station s USING (station_no) "
+                    "WHERE e.kind = 'EV' GROUP BY s.complex_id").set_index("complex_id").n
+    expect = set()
+    for cid, grp in o.groupby("complex_id"):
+        for t in grp.start_at.unique():
+            down = grp[(grp.start_at <= t) & (t < grp.until)]
+            if down.elevator_no.nunique() == n_ev.get(cid, -1):
+                expect.add((int(cid), pd.Timestamp(t), down.until.min()))
+    got = {(int(r.complex_id), pd.Timestamp(r.cut_start), pd.Timestamp(r.cut_end)) for r in db.ev_cut().itertuples()}
+    assert got == expect
+
+
+def test_priority_grade_rules_and_order():
+    pr = db.priority()
+    n_complex = int(db.query("SELECT COUNT(*) AS n FROM station_complex").n.iloc[0])
+    assert len(pr) == n_complex and pr.complex_id.is_unique  # 외부 조인: 모든 역사가 한 행
+    cut_ids = set(db.ev_cut().complex_id.astype(int))
+    for r in pr.itertuples():
+        if int(r.complex_id) in cut_ids:
+            want = 1
+        elif r.n_ev <= 1:
+            want = 2
+        elif r.n_ev_outage > 0:
+            want = 3
+        elif r.n_es_outage > 0:
+            want = 4
+        else:
+            want = 5
+        assert r.grade == want, r.complex_nm
+    # 순서: 등급 오름차순, 같은 등급 안에서는 EV 1대당 관측 비가동 시간 내림차순
+    assert pr.grade.is_monotonic_increasing
+    for _, grp in pr.groupby("grade"):
+        assert grp.ev_hours_per_ev.dropna().is_monotonic_decreasing
+    assert list(pr.priority_rank) == list(range(1, len(pr) + 1))
+    # 관측 비가동 시간 합 = v_outage(EV) 합(시작 시각을 아는지와 관계없이 관측 시간 전부)
+    total = float(db.query("SELECT COALESCE(SUM(hours), 0) AS h FROM v_outage WHERE kind = 'EV'").h.iloc[0])
+    assert abs(float(pr.ev_hours_obs.sum()) - total) < 0.05
+
+
 # MySQL은 숫자 열과 문자열을 비교할 때 앞쪽 숫자만 읽는다('1 OR 1=1' → 1). 그래서 앞 숫자가 실제 complex_id(150~)와
 # 겹치지 않는 값만 쓴다. SQL로 해석됐다면 모든 행이 나오거나 테이블이 지워졌을 것이다.
 INJECTION = ["1 OR 1=1", "0; DROP TABLE outage; --", "' OR '1'='1", "-1 UNION SELECT * FROM load_log -- "]
@@ -183,6 +232,9 @@ def test_app_renders_each_view_without_exception():
     page = texts(at)
     assert "시작 시각을 아는" in page and "추정치" in page and "2025년" in page
     assert any(m.label == "시작 시각 모름(누적)" for m in at.metric)
+    assert "우선 관리 역사 상위 20" in page and "가중치 점수 없음" in page  # 질문 3은 SQL 규칙
+    assert any(m.label == "무장애 경로 단절" for m in at.metric)
+    assert any(e.label.startswith("⑦ 부록") for e in at.expander)  # 군집은 부록
     assert not at.text_input  # 교통약자 화면 위젯은 실행되지 않았다
 
     at.segmented_control[0].set_value("데이터·수집 현황").run()

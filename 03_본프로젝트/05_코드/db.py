@@ -261,6 +261,26 @@ def elevator_history(complex_id: int) -> pd.DataFrame:
     )
 
 
+PRIORITY_ORDER = "grade, ev_hours_per_ev DESC, senior_weekday DESC, complex_id"
+
+
+def priority() -> pd.DataFrame:
+    """질문 3: 역사별 우선 관리 등급과 근거 지표(뷰 v_priority). 순서는 03_queries.sql Q3-4와 같다.
+
+    priority_rank는 정렬 순서의 번호를 화면 표시용으로 붙인 것이고 DB에 저장하지 않는다.
+    """
+    df = query(f"SELECT * FROM v_priority ORDER BY {PRIORITY_ORDER}")
+    return df.assign(priority_rank=range(1, len(df) + 1))
+
+
+def ev_cut() -> pd.DataFrame:
+    """질문 3: 무장애 경로 단절 구간(역사의 엘리베이터가 모두 동시에 비가동, 뷰 v_ev_cut)."""
+    return query(
+        "SELECT complex_id, complex_nm, n_ev, cut_start, cut_end, hours, ongoing, cut_start_known "
+        "FROM v_ev_cut ORDER BY hours DESC, cut_start"
+    )
+
+
 def features() -> pd.DataFrame:
     return query("SELECT * FROM v_complex_features ORDER BY complex_id")
 

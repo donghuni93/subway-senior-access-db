@@ -2,7 +2,7 @@
 
 > 기준 문서: 최종 제출 제안서 `02_제안서/01_제출본/프로젝트-제안서-이동훈-박재연.docx` (11/3)
 > 주제: 고령 이용 수요와 승강기 운영 정보를 통합한 서울 지하철 이용 지원 시스템
-> 세 질문: Q1 고령 수요가 몰리는 역·시간대 / Q2 승강기 비가동 빈도·시간과 영향받는 고령 이용객 / Q3 역 유형 군집과 우선 관리 역
+> 세 질문: Q1 고령 수요가 몰리는 역·시간대 / Q2 승강기 비가동 빈도·시간과 영향받는 고령 이용객 / Q3 접근성(계단 없는 경로)이 끊기기 쉬운 역사와 우선 관리 역사(12/1에 군집 분석에서 SQL 기준으로 교체, 군집은 부록)
 > 릴레이션: 제안서 당시 9개(LINE, STATION, ELEVATOR, OUTAGE, RIDERSHIP, EXIT_CLOSURE, TRANSFER, CLUSTER_RESULT, LOAD_LOG). 설계를 구체화하면서 현재 DDL은 14개이다(역사·회차·집계 등 추가 및 11/25 RUN_FEATURE 분리, `02_설계/03_릴레이션스키마.md`)
 
 담당: 훈 = 이동훈(조장), 연 = 박재연, 공 = 공동. ●는 주담당, ○는 검토·지원 (제안서 표 8 기준)
@@ -164,7 +164,8 @@ mysql --login-path=endb --force subway_access_db < 03_본프로젝트/03_sql/05_
 uv run python 03_본프로젝트/05_코드/analysis.py            # 역사 유형 군집 → CLUSTER_RUN·CLUSTER_RESULT, 04_결과/csv/*.csv
 uv run python 03_본프로젝트/05_코드/visualize.py           # 그림 5개 → 04_결과/그림/*.png
 uv run python 03_본프로젝트/05_코드/draw_erd.py            # DB 스키마 → 02_설계/ERD.png
-uv run pytest 03_본프로젝트/06_테스트                      # 테스트 67건
+uv run python 03_본프로젝트/05_코드/draw_er_chen.py        # 개념적 E-R(첸 표기) → 02_설계/ER_개념_첸표기.png
+uv run pytest 03_본프로젝트/06_테스트                      # 테스트 69건
 ```
 
 - 수집: 작업 스케줄러 `ENDB_SubwayCollect`가 매시 `run_collect.cmd`를 실행한다. 수집(`collect.py`) 뒤 `preprocess.py --live` → `load_db.py --live`로 승강기·비가동·출입구 테이블을 DB에 바로 반영한다(약 2초, 로그 `07_데이터/snapshots/db_refresh.log`).

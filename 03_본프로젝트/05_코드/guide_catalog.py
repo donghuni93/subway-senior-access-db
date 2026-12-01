@@ -47,6 +47,7 @@ DOCS: list[Doc] = [
     Doc("2. 설계 문서", "06 테스트", "02_설계/06_테스트.md", "md", "질의 손계산 대조, 제약 위반, 단위 테스트."),
     Doc("2. 설계 문서", "07 설계 근거 추적표", "02_설계/07_설계근거_추적표.md", "md", "설계 결정마다 강의 개념·쪽수와 우리 데이터 예. 발표 예상 질문 포함."),
     Doc("2. 설계 문서", "ERD 그림 (14개 테이블)", "02_설계/ERD.png", "image", "draw_erd.py가 DB 스키마에서 생성."),
+    Doc("2. 설계 문서", "개념적 E-R 그림 (첸 표기)", "02_설계/ER_개념_첸표기.png", "image", "draw_er_chen.py가 강의 표기로 생성."),
     # 3. SQL
     Doc("3. SQL", "01 스키마(DDL)", "03_sql/01_schema.sql", "sql", "실행하면 DB를 지우고 새로 만든다. 주의."),
     Doc("3. SQL", "02 무결성 점검", "03_sql/02_checks.sql", "sql", "모두 0이면 정상."),
@@ -63,6 +64,7 @@ DOCS: list[Doc] = [
     Doc("4. 프로그램", "visualize.py: 그림", "05_코드/visualize.py", "code", "04_결과/그림/*.png 생성."),
     Doc("4. 프로그램", "app.py: 대시보드", "05_코드/app.py", "code", "Streamlit 3개 화면 (MySQL 필요)."),
     Doc("4. 프로그램", "draw_erd.py: ERD", "05_코드/draw_erd.py", "code", "스키마 → ERD.png."),
+    Doc("4. 프로그램", "draw_er_chen.py: 개념적 E-R", "05_코드/draw_er_chen.py", "code", "개체·관계표 → ER_개념_첸표기.png."),
     Doc("4. 프로그램", "run_collect.cmd", "run_collect.cmd", "code", "스케줄러가 매시 실행하는 배치 파일."),
     # 5. 결과
     Doc("5. 결과", "Q1 시간대별 고령 이용 비중", "04_결과/그림/q1_hourly_senior_pct.png", "image", "질문 1."),

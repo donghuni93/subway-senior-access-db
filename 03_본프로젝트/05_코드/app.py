@@ -33,6 +33,8 @@ down_now = st.cache_data(ttl=TTL)(db.down_now)
 period = st.cache_data(ttl=TTL)(db.collect_period)
 cluster = st.cache_data(ttl=TTL)(db.cluster_latest)
 cluster_run = st.cache_data(ttl=TTL)(db.cluster_run_latest)
+priority = st.cache_data(ttl=TTL)(db.priority)
+ev_cut = st.cache_data(ttl=TTL)(db.ev_cut)
 complex_outage = st.cache_data(ttl=TTL)(db.complex_outage)
 outage_summary = st.cache_data(ttl=TTL)(db.outage_summary)
 outage_daily = st.cache_data(ttl=TTL)(db.outage_daily)
@@ -392,17 +394,59 @@ def page_manager() -> None:
                        "공백(PC 꺼짐 등) 동안의 변화를 관측하지 못해 시각이 부정확할 수 있습니다.")
             csv_button(h_show, f"승강기_비가동_이력_{names[cid]}", "dl_history")
 
-    # ⑥ 군집과 우선 관리
-    st.markdown("#### ⑥ 역사 유형(군집 분석)과 우선 관리 역사")
+    # ⑥ 질문 3: 접근성이 끊기기 쉬운 역사와 우선 관리 순서(뷰 v_ev_cut·v_priority, SQL만으로 계산)
+    st.markdown("#### ⑥ 계단 없는 경로가 끊기기 쉬운 역사와 우선 관리 순서")
+    pr = priority()
+    cut = ev_cut()
+    if pr.empty:
+        st.info("역사 정보가 없습니다.")
+    else:
+        g = pr.groupby(["grade", "grade_nm"], sort=True).size()
+        metric_row([
+            ("무장애 경로 단절", f"{len(cut)}건", f"엘리베이터가 모두 동시에 멈춘 역사 {cut.complex_id.nunique()}곳"),
+            ("단일 장애점", f"{int((pr.n_ev <= 1).sum())}곳", "엘리베이터 1대 이하(0대는 자료에 기록 없음)"),
+            ("엘리베이터 비가동 역사", f"{int((pr.n_ev_outage > 0).sum())}곳", None),
+            ("지금 엘리베이터가 멈춘 역사", f"{int((pr.n_down_ev_now > 0).sum())}곳", None),
+        ])
+        if not cut.empty:
+            st.markdown("**무장애 경로 단절 구간** — 역사의 엘리베이터가 모두 동시에 비가동")
+            st.dataframe(pd.DataFrame({
+                "역사": cut.complex_nm, "엘리베이터(대)": cut.n_ev, "단절 시작": cut.cut_start,
+                "단절 종료": [("진행 중" if o else fmt_ts(e)) for o, e in zip(cut.ongoing, cut.cut_end, strict=True)],
+                "지속(시간)": cut.hours, "시작 시각": cut.cut_start_known.map(start_label),
+            }), hide_index=True, width="stretch")
+        top = pr.head(20)
+        top_show = pd.DataFrame({
+            "순서": top.priority_rank, "역사": top.complex_nm, "등급": top.grade.astype(int).astype(str) + ". " + top.grade_nm,
+            "엘리베이터(대)": top.n_ev, "단절(건)": top.n_cut, "엘리베이터 비가동(건)": top.n_ev_outage,
+            "엘리베이터 1대당 비가동(시간)": top.ev_hours_per_ev, "지금 멈춘 엘리베이터(대)": top.n_down_ev_now,
+            "평일 노인 이동(회/일)": top.senior_weekday.astype(float).round(),
+        })
+        st.markdown("**우선 관리 역사 상위 20**")
+        st.dataframe(top_show, hide_index=True, width="stretch")
+        st.caption("순서 규칙(가중치 점수 없음): ① 등급(1 무장애 경로 단절 발생 → 2 단일 장애점 → 3 엘리베이터 비가동 발생 → "
+                   "4 에스컬레이터만 비가동 → 5 관측된 비가동 없음) → ② 엘리베이터 1대당 관측 비가동 시간이 긴 순 → "
+                   f"③ 평일 노인 이동이 많은 순. 관측 비가동은 시작 시각을 모르는 장기 보수도 수집 기간 안의 시간만큼 포함합니다. "
+                   f"평일 노인 이동은 {MOVES}.")
+        csv_button(top_show, "우선_관리_역사_상위20", "dl_priority")
+        st.dataframe(pd.DataFrame({"등급": [f"{int(k[0])}. {k[1]}" for k in g.index], "역사(곳)": g.values}),
+                     hide_index=True)
+
+    # ⑦ 부록: 군집 참고 분석(질문 3의 답이 아니라 역사 유형 요약)
+    with st.expander("⑦ 부록 — 역사 유형 군집(참고 분석)"):
+        cluster_appendix(t)
+
+
+def cluster_appendix(t: dict) -> None:
+    """군집 회차 결과(참고). cluster_result.priority_score는 군집 회차의 가중합 점수로, ⑥의 우선 관리 순서와 다르다."""
     cr = cluster()
     run = cluster_run()
     if cr.empty or run is None:
         st.info("군집 결과가 없습니다. `python 05_코드/analysis.py`를 실행하세요.")
         return
     st.caption(f"분석 회차 {run['run_id']} · {fmt_ts(run['run_at'])} · k={run['k']} · 실루엣 {float(run['silhouette']):.3f} · "
-               f"입력 지표: {run['features']}. 우선 관리 점수 = 노인 이용·수직 이동·비가동의 백분위 가중합"
-               + ("" if "비가동" in run["features"]
-                  else " (이 회차는 비가동 지표를 뺐습니다: 수집 기간이 3일 미만이거나 역사 간 값 차이가 없음)"))
+               f"입력 지표: {run['features']}. 군집 구조가 약해 확정 분류가 아닌 경향 요약으로만 봅니다. "
+               "우선 관리 순서는 위 ⑥(SQL 규칙)을 씁니다.")
     groups = cr.drop_duplicates("cluster_no").sort_values("cluster_no")
     domain = [f"유형 {r.cluster_no}: {r.cluster_nm}" for r in groups.itertuples()]
     colors = dict(zip(domain, t["series"][: len(domain)], strict=True))
@@ -413,14 +457,6 @@ def page_manager() -> None:
     cluster_map(cr.dropna(subset=["lat", "lng"]), colors, t["text_muted"])
     if len(domain) > 3:
         st.caption("유형이 4개 이상이면 일부 색이 비슷해 보일 수 있습니다. 툴팁과 아래 표의 '유형' 열로 확인하세요.")
-    top = cr.head(20)[["priority_rank", "complex_nm", "유형", "priority_score", "senior_weekday", "vertical_m", "n_ev",
-                       "n_down_now"]].rename(columns={
-        "priority_rank": "순위", "complex_nm": "역사", "priority_score": "점수(0~1)",
-        "senior_weekday": "평일 노인 이동(회/일)", "vertical_m": "수직 이동(m)", "n_ev": "엘리베이터(대)",
-        "n_down_now": "지금 비가동(대)"})
-    st.markdown("**우선 관리 역사 상위 20**")
-    st.dataframe(top, hide_index=True, width="stretch")
-    csv_button(top, "우선_관리_역사_상위20", "dl_priority")
     summary = cr.groupby("유형").agg(역사수=("complex_id", "size"), 평일노인=("senior_weekday", "mean"),
                                      노인비중=("senior_pct", "mean"), 수직이동=("vertical_m", "mean"),
                                      환승초=("max_transfer_sec", "mean")).round(1).reset_index()
@@ -448,15 +484,15 @@ def cluster_map(df: pd.DataFrame, colors: dict[str, str], stroke: str) -> None:
         return
     m["rgba"] = m.color.map(lambda h: [int(h[i: i + 2], 16) for i in (1, 3, 5)] + [220])
     layer = pdk.Layer("ScatterplotLayer", data=m[["lat", "lng", "radius", "rgba", "complex_nm", "label",
-                                                  "priority_rank", "senior_txt"]],
+                                                  "senior_txt"]],
                       get_position="[lng, lat]", get_radius="radius", get_fill_color="rgba",
                       stroked=True, get_line_color=[int(stroke[i: i + 2], 16) for i in (1, 3, 5)],
                       line_width_min_pixels=1,
                       radius_min_pixels=3, pickable=True)
     view = pdk.ViewState(latitude=float(m.lat.mean()), longitude=float(m.lng.mean()), zoom=10)
-    tip = {"text": "{complex_nm}\n{label}\n우선 순위 {priority_rank}위\n평일 노인 이동 {senior_txt}회/일"}
+    tip = {"text": "{complex_nm}\n{label}\n평일 노인 이동 {senior_txt}회/일"}
     st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, tooltip=tip, map_style=None), height=440)
-    st.caption("점 크기는 평일 하루 노인 이동(승차+하차), 색은 유형입니다. 점에 마우스를 올리면 역사 이름과 순위가 보입니다.")
+    st.caption("점 크기는 평일 하루 노인 이동(승차+하차), 색은 유형입니다. 점에 마우스를 올리면 역사 이름과 유형이 보입니다.")
 
 
 # ───────────────────────── 화면 3: 데이터·수집 현황
