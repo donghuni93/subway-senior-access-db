@@ -963,3 +963,6 @@
 2026-12-01T20:03:32+09:00,elevator_ev,OA-22740,error,0,,timed out
 2026-12-01T20:07:02+09:00,exit_closure,OA-22122,error,0,,timed out
 2026-12-01T22:27:17+09:00,elevator_status,OA-15994,ok,2808,2808,20261201_2227.json.gz
+2026-12-01T23:13:03+09:00,elevator_status,OA-15994,ok,2808,2808,20261201_2313.json.gz
+2026-12-01T23:13:04+09:00,elevator_ev,OA-22740,ok,869,869,20261201_2313.json.gz
+2026-12-01T23:13:08+09:00,exit_closure,OA-22122,ok,8,8,20261201_2313.json.gz
