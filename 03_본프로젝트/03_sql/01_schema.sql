@@ -180,6 +180,30 @@ CREATE TABLE ridership_profile (
     CONSTRAINT ck_profile_day CHECK (day_type IN ('평일', '주말'))
 );
 
+-- ⑥-2 2026 일별 전체 승하차 (ver2, OA-12914). 시간대·노인 구분이 없는 자료다.
+--      RIDERSHIP에 넣으면 기본키 열 hour_slot이 NULL이 되므로(기본키는 NULL 불가, 개체 무결성) 별도 릴레이션으로 둔다.
+--      역 없이 존재할 수 없는 약한 개체: 소유 개체 키 station_no + 부분키 ride_date (변환 규칙 3-2, 08장 p.44)
+CREATE TABLE ridership_daily (
+    station_no  SMALLINT UNSIGNED NOT NULL,
+    ride_date   DATE              NOT NULL,
+    board_all   INT UNSIGNED      NULL,
+    alight_all  INT UNSIGNED      NULL,
+    PRIMARY KEY (station_no, ride_date),
+    CONSTRAINT fk_daily_station FOREIGN KEY (station_no) REFERENCES station (station_no)
+);
+
+-- 서울 주민등록 인구 (ver2, 고령화 보정용, 행정안전부 15108072). 기준 연월마다 총인구와 60대·70세 이상 인구.
+--      원천이 10세 단위라 65세 경계 값이 없다. 받은 값 그대로 저장하고, 65세 이상 근사(60대의 절반 + 70세 이상)와
+--      비율은 뷰에서 계산한다(계산 가능한 값은 저장하지 않는다). 다른 릴레이션과 관계가 없는 독립 릴레이션
+CREATE TABLE population_senior (
+    base_ym     CHAR(6)       NOT NULL COMMENT '기준 연월 YYYYMM(월말 주민등록 기준)',
+    pop_total   INT UNSIGNED  NOT NULL,
+    pop_60s     INT UNSIGNED  NOT NULL COMMENT '만 60~69세',
+    pop_70plus  INT UNSIGNED  NOT NULL COMMENT '만 70세 이상',
+    PRIMARY KEY (base_ym),
+    CONSTRAINT ck_pop_senior CHECK (pop_60s + pop_70plus <= pop_total)
+);
+
 -- ⑨ 적재 기록 (수집 스냅샷 1개 = 1행, 파일 적재 1회 = 1행)
 CREATE TABLE load_log (
     load_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,

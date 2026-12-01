@@ -46,6 +46,16 @@ TABLES: dict[str, tuple[str, list[str], list[str]]] = {
         ["station_no", "ride_date", "hour_slot", "board_all", "alight_all", "board_senior", "alight_senior"],
         ["board_all", "alight_all", "board_senior", "alight_senior"],
     ),
+    "ridership_daily": (  # ver2: 2026 일별 전체 승하차(OA-12914), preprocess.py --daily
+        "ridership_daily",
+        ["station_no", "ride_date", "board_all", "alight_all"],
+        ["board_all", "alight_all"],
+    ),
+    "population_senior": (  # ver2: 서울 월별 주민등록 인구(15108072), preprocess.py --ver2
+        "population_senior",
+        ["base_ym", "pop_total", "pop_60s", "pop_70plus"],
+        ["pop_total", "pop_60s", "pop_70plus"],
+    ),
     "exit_closure": (
         "exit_closure",
         ["station_no", "place", "start_date", "end_date", "reason", "detour", "first_seen_at", "last_seen_at"],

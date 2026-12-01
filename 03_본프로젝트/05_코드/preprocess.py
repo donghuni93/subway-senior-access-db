@@ -295,6 +295,49 @@ def build_ridership(valid_stations: set[int]) -> pd.DataFrame:
     return df[["station_no", "ride_date", "hour_slot", *cols]].sort_values(["station_no", "ride_date", "hour_slot"])
 
 
+def build_ridership_daily(station: pd.DataFrame) -> pd.DataFrame:
+    """2026 역별 일별 전체 승하차(OA-12914, 시간대·노인 구분 없음) → (station_no, ride_date, board_all, alight_all).
+
+    역명만 주어지므로 (호선, 정규화한 역명)으로 STATION에 연결한다. 같은 날 같은 역이 두 번 나오면 더한다.
+    """
+    raw = pd.DataFrame(load_raw("ridership_daily_2026"))
+    lines = {f"{i}호선": i for i in range(1, 9)}
+    raw = raw[raw.SBWY_ROUT_LN_NM.isin(lines)]
+    by_key = {station_key(int(r.line_no), r.station_nm): int(r.station_no) for r in station.itertuples()}
+    raw["station_no"] = [by_key.get(station_key(lines[ln], nm))
+                         for ln, nm in zip(raw.SBWY_ROUT_LN_NM, raw.SBWY_STNS_NM)]
+    for ln, nm in raw.loc[raw.station_no.isna(), ["SBWY_ROUT_LN_NM", "SBWY_STNS_NM"]].drop_duplicates().itertuples(index=False):
+        note("ridership_daily", f"{ln} {nm}", "역명 매칭 실패 (적재 제외)")
+    raw = raw.dropna(subset=["station_no"])
+    raw["ride_date"] = pd.to_datetime(raw.USE_YMD, format="%Y%m%d").dt.date
+    raw["board_all"] = pd.to_numeric(raw.GTON_TNOPE).round().astype("Int64")
+    raw["alight_all"] = pd.to_numeric(raw.GTOFF_TNOPE).round().astype("Int64")
+    df = raw.groupby([raw.station_no.astype(int), "ride_date"], as_index=False)[["board_all", "alight_all"]].sum()
+    return df.sort_values(["station_no", "ride_date"])
+
+
+def build_population_senior() -> pd.DataFrame:
+    """서울 월별 주민등록 인구(15108072, 10세 단위) → (base_ym, pop_total, pop_60s, pop_70plus). 남녀를 더한다."""
+    raw = pd.DataFrame(load_raw("population_seoul"))
+
+    def band(*ages: int) -> pd.Series:
+        return sum(pd.to_numeric(raw[f"{sex}{a}AgeNmprCnt"]) for a in ages for sex in ("male", "feml"))
+
+    df = pd.DataFrame({
+        "base_ym": raw.statsYm.astype(str),
+        "pop_total": pd.to_numeric(raw.totNmprCnt),
+        "pop_60s": band(60),
+        "pop_70plus": band(70, 80, 90, 100),
+    })
+    return df.drop_duplicates("base_ym").sort_values("base_ym")
+
+
+VER2_BUILDERS = {  # ver2에서 더한 자료: 원본 파일 → (정제 CSV 이름, 만드는 함수)
+    "ridership_daily_2026": ("ridership_daily", lambda st: build_ridership_daily(st)),
+    "population_seoul": ("population_senior", lambda st: build_population_senior()),
+}
+
+
 # ---------------------------------------------------------------- 수집 스냅샷 → 이력
 def parse_ts(s: str) -> datetime:
     return datetime.fromisoformat(s).replace(tzinfo=None)
@@ -403,8 +446,22 @@ def station_from_clean() -> tuple[pd.DataFrame, dict, dict]:
 
 
 def main(argv: list[str]) -> None:
-    """전체 정제. '--live'를 주면 매시 수집분(승강기·비가동·출입구·수집 기록)만 다시 만든다."""
+    """전체 정제. '--live'를 주면 매시 수집분(승강기·비가동·출입구·수집 기록)만 다시 만든다.
+    '--ver2'를 주면 ver2에서 더한 자료(VER2_BUILDERS)만 원본이 있는 것부터 만든다
+    (fetch_ridership_2026.py, fetch_datagokr.py로 원본을 받은 뒤)."""
     CLEAN.mkdir(parents=True, exist_ok=True)
+    if "--ver2" in argv:
+        station = station_from_clean()[0]
+        for raw_name, (name, build) in VER2_BUILDERS.items():
+            if not (RAW_API / f"{raw_name}.json.gz").exists():
+                print(f"{name:17s} 원본 없음 → 건너뜀")
+                continue
+            df = build(station)
+            df.to_csv(CLEAN / f"{name}.csv", index=False, encoding="utf-8-sig")
+            print(f"{name:17s} {len(df):>9,d} rows")
+        if unmatched:
+            print(f"매칭 실패 {len(unmatched)}건: {unmatched[:5]}")
+        return
     live = "--live" in argv
     outputs: dict[str, pd.DataFrame] = {}
     if live:
@@ -416,6 +473,9 @@ def main(argv: list[str]) -> None:
         outputs["station"] = station
         outputs["transfer"] = build_transfer(by_name)
         outputs["ridership"] = build_ridership(set(station.station_no))
+        for raw_name, (name, build) in VER2_BUILDERS.items():
+            if (RAW_API / f"{raw_name}.json.gz").exists():
+                outputs[name] = build(station)
     elevator = build_elevator(by_code)
     outputs["elevator"] = elevator
     outputs["outage"] = build_outage(elevator, by_code)

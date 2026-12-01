@@ -61,14 +61,16 @@ def fetch_daily(key: str) -> None:
     started = datetime.now().astimezone()
     rows: list[dict] = []
     periods: list[str] = []
+    # API는 최근 일정 기간만 보관한다(12/1 확인: 2026-01-05 이전은 0건, 3월부터 있음). 앞쪽의 빈 날은 건너뛰고,
+    # 자료가 나온 뒤 7일 연속 비면(공개 지연, 약 3일) 멈춘다.
     d, misses = date(2026, 1, 1), 0
-    while d <= started.date() and misses < 7:  # 공개 지연이 있어 7일 연속 비면 멈춘다
+    while d <= started.date() and misses < 7:
         got = fetch_period(key, "CardSubwayStatsNew", d.strftime("%Y%m%d"))
         if got:
             rows += got
             periods.append(d.strftime("%Y%m%d"))
             misses = 0
-        else:
+        elif periods:
             misses += 1
         d += timedelta(days=1)
     save("ridership_daily_2026", "CardSubwayStatsNew", "OA-12914", periods, rows, started)
