@@ -36,6 +36,9 @@ LAYOUT = {
     "transfer": (2, 1),
     "ridership": (3, 1),
     "exit_closure": (4, 1),
+    # ver2(12/2): 2026 일별 이용은 부모인 역 아래(환승 밑 빈 자리), 서울 인구는 관계가 없어 왼쪽 아래 빈 자리
+    "ridership_daily": (2, 1.62),
+    "population_senior": (0, 1.62),
 }
 COL_W, ROW_H, LINE_H, BOX_W = 4.6, 6.2, 0.33, 4.0
 

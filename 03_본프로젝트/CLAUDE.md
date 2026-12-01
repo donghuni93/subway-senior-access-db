@@ -15,7 +15,7 @@
 |---|---|
 | `02_설계/` | 01 요구사항 → 02 ER → 03 릴레이션 → 04 정규화 → 05 물리 → 06 테스트 → 07 설계 근거 추적표, `ERD.png` |
 | `03_sql/` | 01 DDL(실행하면 DB를 지우고 새로 만든다) · 02 무결성 점검 · 03 질의 Q1~Q3 · 04 뷰 · 05 제약 위반 테스트 |
-| `05_코드/` | collect → preprocess → load_db → db(질의 함수) → analysis(군집) → visualize → app(대시보드). guide_*·build_guide_html은 읽기 가이드 |
+| `05_코드/` | collect → preprocess → load_db → db(질의 함수) → analysis(군집) → visualize → app(대시보드). guide_*·build_guide_html은 읽기 가이드. ver2: fetch_ridership_2026·fetch_datagokr(원본), validate_profile_2026(검증), compare_outage_metrics(회의 자료) |
 | `06_테스트/` | pytest |
 | `07_데이터/` | snapshots·raw(원본, 수정 금지) → clean(정제 결과) |
 | `04_결과/` | 그림·군집 CSV |
@@ -23,7 +23,7 @@
 
 ## 명령 (저장소 루트에서)
 ```
-uv run pytest 03_본프로젝트/06_테스트          # 69건 통과가 기준선
+uv run pytest 03_본프로젝트/06_테스트          # 74건 통과가 기준선 (12/2 ver2)
 uv run ruff check 03_본프로젝트
 uv run streamlit run 03_본프로젝트/05_코드/app.py          # 대시보드 8501 (MySQL 필요)
 uv run python 03_본프로젝트/05_코드/analysis.py            # 재분석 후 visualize.py
@@ -32,7 +32,7 @@ uv run python 03_본프로젝트/05_코드/build_guide_html.py   # 문서를 고
 py 파일을 고치면 훅이 ruff를 자동 실행한다.
 
 ## 지킬 것
-- 인증키는 루트 `.env`에만 있다. 읽거나 출력하지 않는다. DB 접속은 MySQL login-path `endb`.
+- 인증키(`SEOUL_API_KEY`, 공공데이터포털 `DATA_GO_KR_KEY`)는 루트 `.env`에만 있다. 읽거나 출력하지 않는다. DB 접속은 MySQL login-path `endb`.
 - `subway_db`는 HW2용 DB다. 건드리지 않는다.
 - `07_데이터/snapshots/`, `07_데이터/raw/`는 수정하지 않는다. 가공은 다시 읽어서 한다.
 - `03_sql/01_schema.sql` 실행(DB를 지우고 새로 만듦)과 운영 DB의 구조 변경(ALTER·DROP)은 사용자 확인 후에만 한다. 조회는 자유롭게 한다. 실행 뒤에는 `load_db.py`와 `03_sql/04_views.sql`을 다시 실행해야 한다.

@@ -3,7 +3,8 @@
 > 기준 문서: 최종 제출 제안서 `02_제안서/01_제출본/프로젝트-제안서-이동훈-박재연.docx` (11/3)
 > 주제: 고령 이용 수요와 승강기 운영 정보를 통합한 서울 지하철 이용 지원 시스템
 > 세 질문: Q1 고령 수요가 몰리는 역·시간대 / Q2 승강기 비가동 빈도·시간과 영향받는 고령 이용객 / Q3 접근성(계단 없는 경로)이 끊기기 쉬운 역사와 우선 관리 역사(12/1에 군집 분석에서 SQL 기준으로 교체, 군집은 부록)
-> 릴레이션: 제안서 당시 9개(LINE, STATION, ELEVATOR, OUTAGE, RIDERSHIP, EXIT_CLOSURE, TRANSFER, CLUSTER_RESULT, LOAD_LOG). 설계를 구체화하면서 현재 DDL은 14개이다(역사·회차·집계 등 추가 및 11/25 RUN_FEATURE 분리, `02_설계/03_릴레이션스키마.md`)
+> 릴레이션: 제안서 당시 9개(LINE, STATION, ELEVATOR, OUTAGE, RIDERSHIP, EXIT_CLOSURE, TRANSFER, CLUSTER_RESULT, LOAD_LOG). 설계를 구체화하면서 현재 DDL은 16개이다(역사·회차·집계 등 추가, 11/25 RUN_FEATURE 분리, 12/2 ver2에서 RIDERSHIP_DAILY·POPULATION_SENIOR 추가, `02_설계/03_릴레이션스키마.md`)
+> **ver2 (12/2~, Git 브랜치 `ver2`)**: 핵심 메시지를 "승강기 고장 1건이 고령자에게 얼마나 무거운가"로 다시 정하고 질문 1→2→3을 사슬로 잇는다. 근거와 범위는 `../docs/intent/목적_재정의_고장의_무게.md`, 12/3 회의 안건은 `01_문서/12월3일_팀회의_안건.md`
 
 담당: 훈 = 이동훈(조장), 연 = 박재연, 공 = 공동. ●는 주담당, ○는 검토·지원 (제안서 표 8 기준)
 완료: [x] 완료, [~] 일부 완료(남은 일은 `01_문서/진행기록.md` 최신 항목), [ ] 시작 전
@@ -154,7 +155,9 @@
 # 처음부터 다시 만들 때 (저장소 루트에서)
 uv run python 03_본프로젝트/05_코드/fetch_reference.py     # 기준 정보·승하차 API 원본 내려받기 (1회)
 #   2025 전체 승하차·역사심도 파일은 07_데이터/raw/file/에 있음 (공공데이터포털 15048032, 15071319)
-uv run python 03_본프로젝트/05_코드/preprocess.py          # 원본 → 07_데이터/clean/*.csv (약 25초)
+uv run python 03_본프로젝트/05_코드/fetch_ridership_2026.py  # ver2: 2026 일별·월별 시간대 승하차 원본 (서울 열린데이터광장)
+uv run python 03_본프로젝트/05_코드/fetch_datagokr.py       # ver2: 서울 인구·승강기안전공단 원본 (공공데이터포털, .env의 DATA_GO_KR_KEY)
+uv run python 03_본프로젝트/05_코드/preprocess.py          # 원본 → 07_데이터/clean/*.csv (약 25초). ver2 자료만: --ver2
 Get-Content -Raw -Encoding UTF8 03_본프로젝트/03_sql/01_schema.sql | mysql --login-path=endb   # DB 다시 만들기 (기존 데이터 삭제)
 uv run python 03_본프로젝트/05_코드/load_db.py             # CSV → MySQL + 시간대 프로필 계산 (약 1분, 다시 실행해도 결과 동일)
 mysql --login-path=endb subway_access_db < 03_본프로젝트/03_sql/04_views.sql    # 뷰 만들기
@@ -165,7 +168,9 @@ uv run python 03_본프로젝트/05_코드/analysis.py            # 역사 유�
 uv run python 03_본프로젝트/05_코드/visualize.py           # 그림 5개 → 04_결과/그림/*.png
 uv run python 03_본프로젝트/05_코드/draw_erd.py            # DB 스키마 → 02_설계/ERD.png
 uv run python 03_본프로젝트/05_코드/draw_er_chen.py        # 개념적 E-R(첸 표기) → 02_설계/ER_개념_첸표기.png
-uv run pytest 03_본프로젝트/06_테스트                      # 테스트 69건
+uv run python 03_본프로젝트/05_코드/validate_profile_2026.py  # ver2: 2025 시간대 패턴을 2026에 써도 되는지 검증 → 04_결과/csv/검증/
+uv run python 03_본프로젝트/05_코드/compare_outage_metrics.py # ver2: 고장 집계 기준 비교(회의 자료) → 04_결과/csv/회의자료/
+uv run pytest 03_본프로젝트/06_테스트                      # 테스트 74건
 ```
 
 - 수집: 작업 스케줄러 `ENDB_SubwayCollect`가 매시 `run_collect.cmd`를 실행한다. 수집(`collect.py`) 뒤 `preprocess.py --live` → `load_db.py --live`로 승강기·비가동·출입구 테이블을 DB에 바로 반영한다(약 2초, 로그 `07_데이터/snapshots/db_refresh.log`).

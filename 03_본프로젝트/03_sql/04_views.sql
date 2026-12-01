@@ -205,3 +205,53 @@ FROM cluster_result r
 JOIN cluster_type t USING (run_id, cluster_no)
 JOIN station_complex c USING (complex_id)
 WHERE r.run_id = (SELECT MAX(run_id) FROM cluster_run);
+
+-- ───────────── ver2. 2026 고령 이용 추정 (2026 노인 승하차 실측 자료는 없다)
+-- 서울 고령 인구 비율. 원천(행정안전부 15108072)이 10세 단위라 65세 이상은 "60대의 절반 + 70세 이상"으로 근사한다.
+--   계산할 수 있는 값이라 테이블에 저장하지 않고 뷰에서 구한다. 60세 이상·70세 이상 비율은 근사의 민감도 확인용이다.
+CREATE OR REPLACE VIEW v_senior_ratio AS
+SELECT base_ym, pop_total, pop_60s, pop_70plus,
+       (pop_60s / 2 + pop_70plus) / pop_total AS share_65_approx,
+       (pop_60s + pop_70plus) / pop_total     AS share_60plus,
+       pop_70plus / pop_total                 AS share_70plus
+FROM population_senior;
+
+-- 고령화 보정 배율: 그 달의 고령 비율 ÷ 2025년 평균 고령 비율(노인 승하차 자료의 해). 서울 전체에 하나의 값이므로
+--   모든 역사에 같은 배율을 곱한다(역사 순위는 바뀌지 않고 추정 인원만 달라진다). 12/2 기준 2026-11 배율 1.050.
+CREATE OR REPLACE VIEW v_aging_factor AS
+SELECT r.base_ym,
+       ROUND(r.share_65_approx / b.s65, 4) AS factor,          -- 기본값(65세 이상 근사)
+       ROUND(r.share_60plus    / b.s60, 4) AS factor_60plus,   -- 민감도 하한 쪽
+       ROUND(r.share_70plus    / b.s70, 4) AS factor_70plus    -- 민감도 상한 쪽
+FROM v_senior_ratio r
+CROSS JOIN (SELECT AVG(share_65_approx) AS s65, AVG(share_60plus) AS s60, AVG(share_70plus) AS s70
+            FROM v_senior_ratio WHERE base_ym LIKE '2025%') b;
+
+-- 2026 역사·날짜·시간대별 노인 이용 추정 = 2026 그날 역사 총 이용(ridership_daily, 실측)
+--   × 2025 같은 역사·요일구분의 [그 시간대 노인 평균 ÷ 하루 전체 평균](ridership_profile) × 그 달의 고령화 배율.
+--   2025 시간대 패턴을 빌려 쓰는 근거: 2025 vs 2026 같은 달 역별 시간대 모양 상관 중앙값 0.999(04_결과/csv/검증/).
+--   2026 요일구분은 토·일만 주말로 본다(2026 공휴일은 반영하지 않은 근사). 그 달의 배율이 아직 없으면 가장 최근 달 배율을 쓴다.
+--   조인·집계·뷰(07장 p.63-69, p.70-76, p.107-110)로만 계산한다.
+CREATE OR REPLACE VIEW v_senior_est_hour AS
+SELECT d.complex_id, d.ride_date, p.hour_slot, d.day_type,
+       d.n_all                                                       AS day_all_2026,
+       ROUND(d.n_all * p.avg_senior / t.day_avg_all, 1)              AS est_senior_raw,  -- 보정 전
+       ROUND(d.n_all * p.avg_senior / t.day_avg_all
+             * COALESCE(f.factor, (SELECT factor FROM v_aging_factor ORDER BY base_ym DESC LIMIT 1)), 1) AS est_senior
+FROM (SELECT s.complex_id, r.ride_date,
+             IF(DAYOFWEEK(r.ride_date) IN (1, 7), '주말', '평일') AS day_type,
+             SUM(COALESCE(r.board_all, 0) + COALESCE(r.alight_all, 0)) AS n_all
+      FROM ridership_daily r JOIN station s USING (station_no)
+      GROUP BY s.complex_id, r.ride_date) d
+JOIN ridership_profile p ON p.complex_id = d.complex_id AND p.day_type = d.day_type
+JOIN (SELECT complex_id, day_type, SUM(avg_all) AS day_avg_all
+      FROM ridership_profile GROUP BY complex_id, day_type HAVING SUM(avg_all) > 0) t
+  ON t.complex_id = d.complex_id AND t.day_type = d.day_type
+LEFT JOIN v_aging_factor f ON f.base_ym = DATE_FORMAT(d.ride_date, '%Y%m');
+
+-- 2026 역사·날짜별 노인 이용 추정(시간대 합)
+CREATE OR REPLACE VIEW v_senior_est_daily AS
+SELECT complex_id, ride_date, day_type, MAX(day_all_2026) AS day_all_2026,
+       ROUND(SUM(est_senior_raw), 0) AS est_senior_raw, ROUND(SUM(est_senior), 0) AS est_senior
+FROM v_senior_est_hour
+GROUP BY complex_id, ride_date, day_type;

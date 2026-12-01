@@ -76,6 +76,19 @@ VALUES (150, '2026-01-03', 10, 10, 10, 1, 50);
 -- T20 PK: 같은 회차에 같은 입력 지표 두 번
 INSERT INTO run_feature (run_id, feature_nm) SELECT run_id, feature_nm FROM run_feature LIMIT 1;
 
+-- T22 FK(ver2): 없는 역번호의 2026 일별 이용
+INSERT INTO ridership_daily (station_no, ride_date, board_all, alight_all) VALUES (9999, '2026-11-20', 10, 10);
+
+-- T23 PK(ver2): 이미 있는 (역, 날짜) 중복
+INSERT INTO ridership_daily (station_no, ride_date, board_all, alight_all)
+SELECT station_no, ride_date, 1, 1 FROM ridership_daily LIMIT 1;
+
+-- T24 개체 무결성(ver2): 기본키 ride_date에 NULL
+INSERT INTO ridership_daily (station_no, ride_date, board_all, alight_all) VALUES (150, NULL, 10, 10);
+
+-- T25 CHECK(ver2): 60대 + 70세 이상이 총인구보다 많음
+INSERT INTO population_senior (base_ym, pop_total, pop_60s, pop_70plus) VALUES ('209901', 100, 60, 50);
+
 -- T21 CASCADE 확인(오류가 아니라 결과 표로 확인): 가장 오래된 분석 회차를 지우면
 --     자식 run_feature·cluster_type과 손자 cluster_result가 함께 지워져 0이 나와야 한다.
 SET @r = (SELECT MIN(run_id) FROM cluster_run);

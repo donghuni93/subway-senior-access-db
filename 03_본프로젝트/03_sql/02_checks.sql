@@ -17,11 +17,14 @@ UNION ALL SELECT 'cluster_run', COUNT(*), COUNT(*) = 0 FROM cluster_run
 UNION ALL SELECT 'cluster_type', COUNT(*), COUNT(*) = 0 FROM cluster_type
 UNION ALL SELECT 'cluster_result', COUNT(*), COUNT(*) = 0 FROM cluster_result
 UNION ALL SELECT 'load_log', COUNT(*), COUNT(*) = 0 FROM load_log
+UNION ALL SELECT 'ridership_daily', COUNT(*), COUNT(*) = 0 FROM ridership_daily     -- ver2: 2026 일별 이용
+UNION ALL SELECT 'population_senior', COUNT(*), COUNT(*) = 0 FROM population_senior -- ver2: 서울 인구
 UNION ALL SELECT 'outage', COUNT(*), 0 FROM outage
 UNION ALL SELECT 'exit_closure', COUNT(*), 0 FROM exit_closure;
 
 -- 2. 고아 행 (FK가 있으므로 0이어야 함, FK를 끈 채 적재한 경우를 대비한 확인)과 역사 묶음
 SELECT 'ridership_orphan' AS chk, COUNT(*) AS bad FROM ridership r LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
+UNION ALL SELECT 'ridership_daily_orphan', COUNT(*) FROM ridership_daily r LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
 UNION ALL SELECT 'elevator_orphan', COUNT(*) FROM elevator e LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
 UNION ALL SELECT 'outage_orphan', COUNT(*) FROM outage o LEFT JOIN elevator e USING (elevator_no) WHERE e.elevator_no IS NULL
 UNION ALL SELECT 'cluster_result_orphan', COUNT(*) FROM cluster_result r LEFT JOIN cluster_type t USING (run_id, cluster_no)
@@ -95,6 +98,16 @@ WHERE u.k <> (SELECT COUNT(*) FROM cluster_type t WHERE t.run_id = u.run_id)
 UNION ALL SELECT 'cluster_type_empty', COUNT(*) FROM cluster_type t     -- 역사가 하나도 없는 군집
 WHERE NOT EXISTS (SELECT 1 FROM cluster_result r WHERE r.run_id = t.run_id AND r.cluster_no = t.cluster_no);
 
+-- 6-2. ver2 자료 (2026 일별 이용·서울 인구)
+SELECT 'daily_date_gap' AS chk, COUNT(*) AS bad FROM (       -- 자료가 있는 기간 안에서 빠진 날(원천이 하루 통째로 빠지면 1 이상)
+    SELECT d.ride_date FROM (SELECT DISTINCT ride_date FROM ridership_daily) d
+    WHERE d.ride_date > (SELECT MIN(ride_date) FROM ridership_daily)
+      AND NOT EXISTS (SELECT 1 FROM ridership_daily x WHERE x.ride_date = d.ride_date - INTERVAL 1 DAY)) g
+UNION ALL SELECT 'pop_bad_month', COUNT(*) FROM population_senior  -- 기준 연월 형식 YYYYMM, 월 01~12
+WHERE base_ym NOT REGEXP '^20[0-9]{2}(0[1-9]|1[0-2])$'
+UNION ALL SELECT 'aging_factor_missing_2025', (SELECT COUNT(*) FROM population_senior WHERE base_ym LIKE '2025%') = 0
+UNION ALL SELECT 'senior_est_negative', COUNT(*) FROM v_senior_est_daily WHERE est_senior < 0 OR est_senior_raw < 0;
+
 -- 7. 참고 (점검 아님, 0행이 아닐 수 있음)
 -- 7-1 자료가 가장 많은 역보다 일수가 적은 역(원천 자체가 일부 기간만 제공: 2026-11-17 기준 321, 2615, 2649, 2753, 2758)
 SELECT station_no, COUNT(DISTINCT ride_date) AS n_days
@@ -107,6 +120,11 @@ SELECT s.station_no, s.station_nm FROM station s LEFT JOIN elevator e USING (sta
 
 -- 7-3 수집 공백(승강기 스냅샷 간격 70분 초과). 대시보드는 같은 규칙을 db.collect_gap()으로 조회한다.
 SELECT prev_at, run_at, gap_min FROM v_collect_gap ORDER BY run_at;
+
+-- 7-5 ver2: 2026 일별 이용의 기간·역 수와 최근 고령화 배율
+SELECT MIN(ride_date) AS first_day, MAX(ride_date) AS last_day, COUNT(DISTINCT ride_date) AS n_days,
+       COUNT(DISTINCT station_no) AS n_station FROM ridership_daily;
+SELECT * FROM v_aging_factor ORDER BY base_ym DESC LIMIT 1;
 
 -- 7-4 비가동 구간의 시작 시각 확실성과 수집 공백 겹침
 SELECT start_known, gap_overlap, COUNT(*) AS n, SUM(ongoing) AS n_ongoing
