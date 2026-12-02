@@ -30,7 +30,21 @@ class Doc:
         return "d_" + hashlib.md5(self.path.encode("utf-8")).hexdigest()[:10]
 
 
+G0 = "0. ver2에서 바뀐 것"
 DOCS: list[Doc] = [
+    # 0. ver2에서 바뀐 것 (ver1 = main 브랜치). docs/는 03_본프로젝트/ 밖이라 ../docs/ 로 적는다.
+    Doc(G0, "목적 재정의: 고장 1건의 무게", "../docs/intent/목적_재정의_고장의_무게.md", "md", "ver1은 질문 1·2·3이 따로 답했다. ver2는 세 질문을 사슬로 잇고 주 사용자를 역 관리자로 정했다."),
+    Doc(G0, "질문 3 SQL 기준 교체", "../docs/intent/질문3_SQL기준_교체.md", "md", "ver1 질문 3은 군집 분석이었다. ver2는 뷰·SQL로 답하고 군집은 부록으로 내렸다."),
+    Doc(G0, "인수인계: ver2 데이터 확장 (12/2)", "../docs/handoff/ver2_데이터확장_12월2일.md", "md", "ver1에 없던 2026 일별 이용, 시간대 검증, 서울 인구, 공단 승강기 정보와 새 스크립트 사용법."),
+    Doc(G0, "인수인계: 비가동 데이터 현황 (11/26 이전)", "../docs/handoff/비가동데이터_현황_11월26일이전.md", "md", "ver1에 없던 분석. 비가동 횟수·장소는 믿을 만하고 지속 시간은 그렇지 않다는 결론."),
+    Doc(G0, "인수인계: 12/2 작업 마무리, 12/3 시작용", "../docs/handoff/작업마무리_12월3일_시작용.md", "md", "ver1에 없던 문서. 12/3에 먼저 처리할 일과 남은 정리 (아직 커밋하지 않은 파일)."),
+    Doc(G0, "12/3 팀 회의 안건", "01_문서/12월3일_팀회의_안건.md", "md", "ver1에 없던 문서. ver2 방향 확정과 역할 분담, 스키마 동결 일정."),
+    Doc(G0, "fetch_ridership_2026.py: 2026 이용 수집", "05_코드/fetch_ridership_2026.py", "code", "ver2 신규. OA-12914 일별, OA-12252 월별 시간대 승하차 원본 저장."),
+    Doc(G0, "fetch_datagokr.py: 공공데이터포털 수집", "05_코드/fetch_datagokr.py", "code", "ver2 신규. 행정동별 연령별 인구(15108072), 공단 승강기정보(15151209) 원본 저장."),
+    Doc(G0, "validate_profile_2026.py: 시간대 패턴 검증", "05_코드/validate_profile_2026.py", "code", "ver2 신규. 2025 시간대 모양을 2026에 빌려 써도 되는지 상관계수로 확인."),
+    Doc(G0, "compare_outage_metrics.py: 고장 지표 비교", "05_코드/compare_outage_metrics.py", "code", "ver2 신규. 같은 비가동 이력을 여러 기준(시간·횟수·날 수·피크)으로 세면 순위가 어떻게 달라지는지 비교."),
+    Doc(G0, "고장 지표 비교 결과", "04_결과/csv/회의자료/고장지표_비교.csv", "csv", "ver2 신규. compare_outage_metrics.py 출력, 12/3 회의 자료."),
+    Doc(G0, "시간대 모양 월별 요약", "04_결과/csv/검증/시간대모양_월별요약.csv", "csv", "ver2 신규. validate_profile_2026.py 출력, 월별 상관·규모 비율."),
     # 1. 먼저 읽기
     Doc("1. 먼저 읽기", "현재 상태", "01_문서/현재_상태.md", "md", "지금 상태, 설계 규칙, 팀에서 정할 것. 가장 먼저 읽는다."),
     Doc("1. 먼저 읽기", "본 프로젝트 README", "README.md", "md", "0~5단계 할 일·담당·완료 여부, 실행 방법, 산출물 위치."),
@@ -46,13 +60,13 @@ DOCS: list[Doc] = [
     Doc("2. 설계 문서", "05 물리 스키마", "02_설계/05_물리스키마.md", "md", "타입·CHECK·인덱스·테이블 명세서."),
     Doc("2. 설계 문서", "06 테스트", "02_설계/06_테스트.md", "md", "질의 손계산 대조, 제약 위반, 단위 테스트."),
     Doc("2. 설계 문서", "07 설계 근거 추적표", "02_설계/07_설계근거_추적표.md", "md", "설계 결정마다 강의 개념·쪽수와 우리 데이터 예. 발표 예상 질문 포함."),
-    Doc("2. 설계 문서", "ERD 그림 (14개 테이블)", "02_설계/ERD.png", "image", "draw_erd.py가 DB 스키마에서 생성."),
+    Doc("2. 설계 문서", "ERD 그림 (16개 테이블)", "02_설계/ERD.png", "image", "draw_erd.py가 DB 스키마에서 생성. ver1의 14개에 ridership_daily, population_senior를 더했다."),
     Doc("2. 설계 문서", "개념적 E-R 그림 (첸 표기)", "02_설계/ER_개념_첸표기.png", "image", "draw_er_chen.py가 강의 표기로 생성."),
     # 3. SQL
     Doc("3. SQL", "01 스키마(DDL)", "03_sql/01_schema.sql", "sql", "실행하면 DB를 지우고 새로 만든다. 주의."),
     Doc("3. SQL", "02 무결성 점검", "03_sql/02_checks.sql", "sql", "모두 0이면 정상."),
-    Doc("3. SQL", "03 질문별 질의", "03_sql/03_queries.sql", "sql", "Q1·Q2·Q3 핵심 질의."),
-    Doc("3. SQL", "04 뷰", "03_sql/04_views.sql", "sql", "대시보드용 뷰 9개."),
+    Doc("3. SQL", "03 질문별 질의", "03_sql/03_queries.sql", "sql", "Q1·Q2 핵심 질의, Q3-1~Q3-5(SQL 기준 우선 관리), 부록 A-1·A-2(군집, ver1 본문 → ver2 부록)."),
+    Doc("3. SQL", "04 뷰", "03_sql/04_views.sql", "sql", "대시보드·질문 3용 뷰 16개(ver1 9개 + v_ev_cut, v_priority, 인구 보정 뷰 등)."),
     Doc("3. SQL", "05 제약조건 위반 테스트", "03_sql/05_constraint_tests.sql", "sql", "모두 ERROR여야 정상."),
     # 4. 코드 (데이터 흐름 순서)
     Doc("4. 프로그램", "collect.py: 수집", "05_코드/collect.py", "code", "API 원본을 매시 스냅샷으로 저장 (서버 수집 담당 세션 관리)."),
@@ -60,9 +74,9 @@ DOCS: list[Doc] = [
     Doc("4. 프로그램", "preprocess.py: 정제", "05_코드/preprocess.py", "code", "원본 → 07_데이터/clean/*.csv, 역사 묶음, 비가동 구간 계산."),
     Doc("4. 프로그램", "load_db.py: 적재", "05_코드/load_db.py", "code", "CSV → MySQL, 시간대 프로필 계산."),
     Doc("4. 프로그램", "db.py: 질의 모듈", "05_코드/db.py", "code", "화면이 쓰는 매개변수 질의."),
-    Doc("4. 프로그램", "analysis.py: 군집 분석", "05_코드/analysis.py", "code", "역사 유형 군집(Q3)."),
-    Doc("4. 프로그램", "visualize.py: 그림", "05_코드/visualize.py", "code", "04_결과/그림/*.png 생성."),
-    Doc("4. 프로그램", "app.py: 대시보드", "05_코드/app.py", "code", "Streamlit 3개 화면 (MySQL 필요)."),
+    Doc("4. 프로그램", "analysis.py: 군집 분석 (부록)", "05_코드/analysis.py", "code", "역사 유형 군집. (ver1 본문 → ver2 부록) 질문 3은 이제 SQL(v_priority, Q3-1~Q3-5)로 답한다."),
+    Doc("4. 프로그램", "visualize.py: 그림", "05_코드/visualize.py", "code", "04_결과/그림/*.png 생성 (Q1·Q2 그림과 부록 군집 그림)."),
+    Doc("4. 프로그램", "app.py: 대시보드", "05_코드/app.py", "code", "Streamlit 3개 화면: 교통약자, 역 관리자, 데이터·수집 현황 (MySQL 필요)."),
     Doc("4. 프로그램", "draw_erd.py: ERD", "05_코드/draw_erd.py", "code", "스키마 → ERD.png."),
     Doc("4. 프로그램", "draw_er_chen.py: 개념적 E-R", "05_코드/draw_er_chen.py", "code", "개체·관계표 → ER_개념_첸표기.png."),
     Doc("4. 프로그램", "run_collect.cmd", "run_collect.cmd", "code", "스케줄러가 매시 실행하는 배치 파일."),
@@ -70,14 +84,14 @@ DOCS: list[Doc] = [
     Doc("5. 결과", "Q1 시간대별 고령 이용 비중", "04_결과/그림/q1_hourly_senior_pct.png", "image", "질문 1."),
     Doc("5. 결과", "Q1 고령 이용 상위 역사", "04_결과/그림/q1_top_complexes.png", "image", "질문 1."),
     Doc("5. 결과", "Q2 비가동 상위 역", "04_결과/그림/q2_outage_top.png", "image", "질문 2."),
-    Doc("5. 결과", "Q3 군집 지도", "04_결과/그림/q3_cluster_map.png", "image", "질문 3."),
-    Doc("5. 결과", "Q3 군집 프로필", "04_결과/그림/q3_cluster_profile.png", "image", "질문 3."),
-    Doc("5. 결과", "군집 요약", "04_결과/csv/군집/cluster_summary.csv", "csv", "군집별 평균 지표."),
-    Doc("5. 결과", "k 선정 근거", "04_결과/csv/군집/cluster_k_selection.csv", "csv", "k별 실루엣."),
-    Doc("5. 결과", "우선 관리 역 순위", "04_결과/csv/우선순위/priority_ranking.csv", "csv", "관리 우선순위."),
-    Doc("5. 결과", "군집 진단 (안정성·비교)", "04_결과/csv/군집/cluster_diagnostics.csv", "csv", "k별 실루엣, 시드·부분표본 ARI, Ward 비교."),
-    Doc("5. 결과", "군집 지표 상관", "04_결과/csv/군집/cluster_feature_corr.csv", "csv", "입력 지표 사이 상관 행렬."),
-    Doc("5. 결과", "우선 순위 민감도", "04_결과/csv/우선순위/priority_sensitivity.csv", "csv", "가중치를 바꿨을 때 상위 20위 겹침."),
+    Doc("5. 결과", "부록 군집 지도", "04_결과/그림/q3_cluster_map.png", "image", "(ver1 본문 → ver2 부록) 11/17 군집 회차 그림."),
+    Doc("5. 결과", "부록 군집 프로필", "04_결과/그림/q3_cluster_profile.png", "image", "(ver1 본문 → ver2 부록) 11/17 군집 회차 그림."),
+    Doc("5. 결과", "군집 요약", "04_결과/csv/군집/cluster_summary.csv", "csv", "(ver1 본문 → ver2 부록) 군집별 평균 지표."),
+    Doc("5. 결과", "k 선정 근거", "04_결과/csv/군집/cluster_k_selection.csv", "csv", "(ver1 본문 → ver2 부록) k별 실루엣."),
+    Doc("5. 결과", "가중합 우선순위 (부록)", "04_결과/csv/우선순위/priority_ranking.csv", "csv", "(ver1 본문 → ver2 부록) 11/17 군집 회차의 가중합 점수 순위. ver2 우선 관리 순서는 03_queries.sql Q3-4."),
+    Doc("5. 결과", "군집 진단 (안정성·비교)", "04_결과/csv/군집/cluster_diagnostics.csv", "csv", "(ver1 본문 → ver2 부록) k별 실루엣, 시드·부분표본 ARI, Ward 비교."),
+    Doc("5. 결과", "군집 지표 상관", "04_결과/csv/군집/cluster_feature_corr.csv", "csv", "(ver1 본문 → ver2 부록) 입력 지표 사이 상관 행렬."),
+    Doc("5. 결과", "우선 순위 민감도", "04_결과/csv/우선순위/priority_sensitivity.csv", "csv", "(ver1 본문 → ver2 부록) 가중치를 바꿨을 때 상위 20위 겹침."),
 ]
 
 # (분류, 이름, URL, 설명). 서울 열린데이터광장·공공데이터포털은 데이터셋 ID 기준 주소다.
@@ -91,11 +105,15 @@ LINKS: list[tuple[str, str, str, str]] = [
     ("수집 API", "OA-22122 출입구 임시폐쇄", SEOUL.format("OA-22122"), "TbSubwayLineDetail, 매시 수집"),
     ("파일·기준", "OA-22483 노인 승하차 2025", SEOUL.format("OA-22483"), "Q1 고령 수요"),
     ("파일·기준", "OA-12921 전체 승하차", SEOUL.format("OA-12921"), "Q1 전체 이용"),
-    ("파일·기준", "OA-13305 역사 심도", SEOUL.format("OA-13305"), "Q3 군집 지표"),
+    ("파일·기준", "OA-13305 역사 심도", SEOUL.format("OA-13305"), "군집 지표(부록)·질문 3 깊이 지표"),
     ("파일·기준", "OA-15442", SEOUL.format("OA-15442"), "기준 정보"),
     ("파일·기준", "OA-22534", SEOUL.format("OA-22534"), "기준 정보"),
     ("파일·기준", "OA-12514 승강기 길이·높이", SEOUL.format("OA-12514"), "승강기 속성"),
-    ("파일·기준", "OA-13290 환승 거리", SEOUL.format("OA-13290"), "Q3 군집 지표"),
+    ("파일·기준", "OA-13290 환승 거리", SEOUL.format("OA-13290"), "군집 지표(부록)"),
+    ("ver2 자료", "OA-12914 2026 일별 이용", SEOUL.format("OA-12914"), "CardSubwayStatsNew. 역 × 날짜 승하차, 비가동 기간의 실제 이용 규모 (ridership_daily)"),
+    ("ver2 자료", "OA-12252 월별 시간대 이용", SEOUL.format("OA-12252"), "CardSubwayTime. 2025 시간대 패턴을 2026에 빌려 써도 되는지 검증"),
+    ("ver2 자료", "행정동별 성/연령별 주민등록 인구 (15108072)", "https://www.data.go.kr/data/15108072/openapi.do", "서울 월별 연령대 인구, 고령화 보정 배율 (population_senior)"),
+    ("ver2 자료", "승강기정보 (15151209)", "https://www.data.go.kr/data/15151209/openapi.do", "한국승강기안전공단 승강기정보 및 검사이력, 제원 정보(원본 저장만)"),
     ("공공데이터포털", "승하차 파일 (15048032)", "https://www.data.go.kr/data/15048032/fileData.do", "OA-12921 원본 파일"),
     ("공공데이터포털", "역사심도 파일 (15071319)", "https://www.data.go.kr/data/15071319/fileData.do", "OA-13305 원본 파일"),
     ("도구 문서", "Streamlit", "https://docs.streamlit.io/", "대시보드 프레임워크"),
@@ -105,10 +123,11 @@ LINKS: list[tuple[str, str, str, str]] = [
 ]
 
 READING_ORDER = [
-    "01_문서/현재_상태.md로 현재 상태와 설계 규칙을 파악한다.",
-    "01_문서/구현정리_파이프라인단계별.md의 0장 그림으로 데이터 흐름(①~⑩)을 잡는다.",
-    "02_설계/01 → 03 → 05 순서로 질문, 릴레이션, 물리 스키마를 본다. ERD.png를 옆에 둔다. 왜 그렇게 설계했는지는 02_설계/07 추적표에서 강의 쪽수로 확인한다.",
-    "05_코드/preprocess.py → load_db.py → db.py → analysis.py → app.py 순서로 코드를 읽는다.",
-    "03_sql/04_views.sql과 03_queries.sql로 화면·분석이 DB에서 무엇을 꺼내는지 본다.",
+    "ver1(main 브랜치)만 보고 싶으면 main 브랜치에서 읽기 가이드를 만든다. 이 가이드는 ver2 기준이다.",
+    "../docs/intent/목적_재정의_고장의_무게.md로 ver2의 목적(고장 1건의 무게)과 세 질문의 사슬을 파악한다.",
+    "01_문서/현재_상태.md와 ../docs/handoff/ 문서 세 개로 현재 상태, 새 데이터, 남은 일을 확인한다.",
+    "02_설계/01 → 03 → 05 순서로 질문, 릴레이션, 물리 스키마를 본다. ERD.png(16개 테이블)를 옆에 둔다. 왜 그렇게 설계했는지는 02_설계/07 추적표에서 강의 쪽수로 확인한다.",
+    "03_sql/04_views.sql과 03_queries.sql(Q3-1~Q3-5)로 질문 3이 DB에서 무엇을 꺼내는지 본다. 군집은 부록 A-1·A-2이다.",
+    "05_코드/preprocess.py → load_db.py → db.py → app.py 순서로 코드를 읽고, ver2 신규 스크립트(fetch_ridership_2026, fetch_datagokr, validate_profile_2026, compare_outage_metrics)를 본다.",
     "01_문서/진행기록.md에서 설계를 바꾼 이유를 확인한다.",
 ]
