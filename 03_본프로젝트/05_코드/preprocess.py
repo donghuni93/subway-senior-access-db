@@ -1,8 +1,9 @@
 """원본(API 응답) → 적재용 CSV 정제.
 
-입력: 07_데이터/raw/api/*.json.gz (fetch_reference.py), 07_데이터/snapshots/*/*.json.gz (collect.py)
-출력: 07_데이터/clean/{line,station,transfer,elevator,ridership,exit_closure,outage,snapshot_log}.csv
-      07_데이터/clean/unmatched.csv  (역 매칭 실패 목록, 정제 기록용)
+입력: 07_데이터/1a_원본_기준/<묶음>/* (fetch_*.py, 공공데이터포털 파일), 07_데이터/1b_원본_수집/*/*.json.gz (collect.py)
+출력: 07_데이터/2_정제/{line,station,transfer,elevator,ridership,exit_closure,outage,snapshot_log}.csv
+      07_데이터/2_정제/unmatched.csv  (역 매칭 실패 목록, 정제 기록용)
+경로는 data_paths.py
 
 역 식별 규칙
 - 기준 역 집합: 2025년 노인 승하차 자료의 역번호(서울교통공사 1~8호선)
@@ -20,18 +21,13 @@ import re
 import sys
 from collections import defaultdict
 from datetime import datetime
-from pathlib import Path
 
 import pandas as pd
+from data_paths import CLEAN, SNAP, raw_path
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
-RAW_API = PROJECT_DIR / "07_데이터" / "raw" / "api"
-SNAP = PROJECT_DIR / "07_데이터" / "snapshots"
-CLEAN = PROJECT_DIR / "07_데이터" / "clean"
-
-RAW_FILE = PROJECT_DIR / "07_데이터" / "raw" / "file"  # 공공데이터포털에서 내려받은 파일
-RIDERSHIP_2025_FILE = RAW_FILE / "OA-12921_승하차_20251231.csv"  # data.go.kr 15048032
-DEPTH_FILE = RAW_FILE / "OA-13305_역사심도.csv"  # data.go.kr 15071319
+# 공공데이터포털에서 내려받은 파일
+RIDERSHIP_2025_FILE = raw_path("OA-12921_승하차_20251231.csv")  # data.go.kr 15048032
+DEPTH_FILE = raw_path("OA-13305_역사심도.csv")  # data.go.kr 15071319
 
 AVAILABLE = "사용가능"
 KINDS = ("EV", "ES")  # 휠체어리프트(WL)·무빙워크(MW)는 범위 밖
@@ -41,7 +37,7 @@ unmatched: list[dict] = []
 
 
 def load_raw(name: str) -> list[dict]:
-    with gzip.open(RAW_API / f"{name}.json.gz", "rt", encoding="utf-8") as f:
+    with gzip.open(raw_path(f"{name}.json.gz"), "rt", encoding="utf-8") as f:
         return json.load(f)["rows"]
 
 
@@ -453,7 +449,7 @@ def main(argv: list[str]) -> None:
     if "--ver2" in argv:
         station = station_from_clean()[0]
         for raw_name, (name, build) in VER2_BUILDERS.items():
-            if not (RAW_API / f"{raw_name}.json.gz").exists():
+            if not raw_path(f"{raw_name}.json.gz").exists():
                 print(f"{name:17s} 원본 없음 → 건너뜀")
                 continue
             df = build(station)
@@ -474,7 +470,7 @@ def main(argv: list[str]) -> None:
         outputs["transfer"] = build_transfer(by_name)
         outputs["ridership"] = build_ridership(set(station.station_no))
         for raw_name, (name, build) in VER2_BUILDERS.items():
-            if (RAW_API / f"{raw_name}.json.gz").exists():
+            if raw_path(f"{raw_name}.json.gz").exists():
                 outputs[name] = build(station)
     elevator = build_elevator(by_code)
     outputs["elevator"] = elevator

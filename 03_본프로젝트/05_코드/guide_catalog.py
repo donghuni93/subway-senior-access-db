@@ -71,7 +71,7 @@ DOCS: list[Doc] = [
     # 4. 코드 (데이터 흐름 순서)
     Doc("4. 프로그램", "collect.py: 수집", "05_코드/collect.py", "code", "API 원본을 매시 스냅샷으로 저장 (서버 수집 담당 세션 관리)."),
     Doc("4. 프로그램", "fetch_reference.py: 기준 정보", "05_코드/fetch_reference.py", "code", "기준·이력 API 1회 내려받기."),
-    Doc("4. 프로그램", "preprocess.py: 정제", "05_코드/preprocess.py", "code", "원본 → 07_데이터/clean/*.csv, 역사 묶음, 비가동 구간 계산."),
+    Doc("4. 프로그램", "preprocess.py: 정제", "05_코드/preprocess.py", "code", "원본 → 07_데이터/2_정제/*.csv, 역사 묶음, 비가동 구간 계산."),
     Doc("4. 프로그램", "load_db.py: 적재", "05_코드/load_db.py", "code", "CSV → MySQL, 시간대 프로필 계산."),
     Doc("4. 프로그램", "db.py: 질의 모듈", "05_코드/db.py", "code", "화면이 쓰는 매개변수 질의."),
     Doc("4. 프로그램", "analysis.py: 군집 분석 (부록)", "05_코드/analysis.py", "code", "역사 유형 군집. (ver1 본문 → ver2 부록) 질문 3은 이제 SQL(v_priority, Q3-1~Q3-5)로 답한다."),

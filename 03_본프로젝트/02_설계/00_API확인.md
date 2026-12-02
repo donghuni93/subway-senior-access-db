@@ -1,6 +1,6 @@
 # API 확인 결과 (2026-11-17 01시 실제 호출)
 
-수집기: `05_코드/collect.py`, 원본: `07_데이터/snapshots/{source}/YYYYMMDD_HHMM.json.gz`, 수집 기록: `07_데이터/snapshots/collect_log.csv`
+수집기: `05_코드/collect.py`, 원본: `07_데이터/1b_원본_수집/{source}/YYYYMMDD_HHMM.json.gz`, 수집 기록: `07_데이터/1b_원본_수집/collect_log.csv`
 
 ## 1. 수집 대상 3종
 
@@ -45,4 +45,4 @@
 - 설정: 로그인 상태에서 실행, 배터리 사용 중에도 실행, 놓친 실행은 PC가 켜지면 바로 1회 실행, 10분 넘으면 중단
 - **한계**: PC가 꺼져 있거나 절전 중인 시간은 수집되지 않는다. 빠진 시각은 `collect_log.csv`의 시각 간격으로 확인하고, 비가동 시간 산정 때 결측으로 처리한다.
 - 용량: 1회 약 58KB(gzip), 3주 약 30MB. 원본 폴더는 `.gitignore`로 저장소에서 제외한다.
-- 확인 방법: `07_데이터/snapshots/collect_stdout.log` 마지막 줄, 또는 PowerShell `Get-ScheduledTaskInfo ENDB_SubwayCollect`의 `LastTaskResult`(0이면 정상)
+- 확인 방법: `07_데이터/1b_원본_수집/collect_stdout.log` 마지막 줄, 또는 PowerShell `Get-ScheduledTaskInfo ENDB_SubwayCollect`의 `LastTaskResult`(0이면 정상)

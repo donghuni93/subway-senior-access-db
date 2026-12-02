@@ -1,6 +1,6 @@
 """기준 정보·승하차 이력 API를 한 번에 내려받아 원본 그대로 저장한다 (1회성).
 
-저장: 07_데이터/raw/api/{name}.json.gz  ({"service", "dataset", "fetched_at", "api_total", "rows"})
+저장: 07_데이터/1a_원본_기준/<묶음>/{name}.json.gz  ({"service", "dataset", "fetched_at", "api_total", "rows"})
 사용: python 05_코드/fetch_reference.py [name ...]   # 생략 시 전체
 """
 
@@ -11,9 +11,8 @@ import json
 import sys
 from datetime import datetime
 
-from collect import PROJECT_DIR, fetch_with_retry, http_get_json, load_api_key
-
-RAW_API_DIR = PROJECT_DIR / "07_데이터" / "raw" / "api"
+from collect import fetch_with_retry, http_get_json, load_api_key
+from data_paths import raw_path
 
 # name → (서비스명, 데이터셋 ID)
 DATASETS: dict[str, tuple[str, str]] = {
@@ -40,8 +39,8 @@ def fetch(name: str, key: str) -> None:
     if total == 0:
         print(f"{name}: API가 0건을 반환 (저장하지 않음)", flush=True)
         return
-    RAW_API_DIR.mkdir(parents=True, exist_ok=True)
-    path = RAW_API_DIR / f"{name}.json.gz"
+    path = raw_path(f"{name}.json.gz")
+    path.parent.mkdir(parents=True, exist_ok=True)
     doc = {
         "name": name,
         "service": service,

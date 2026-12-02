@@ -1324,3 +1324,4 @@ exit_closure,2026-12-02 01:00:06,8,ok,20261202_0100.json.gz
 elevator_status,2026-12-02 11:00:02,2808,ok,20261202_1100.json.gz
 elevator_ev,2026-12-02 11:00:04,869,ok,20261202_1100.json.gz
 exit_closure,2026-12-02 11:00:10,8,ok,20261202_1100.json.gz
+elevator_status,2026-12-02 12:00:02,2808,ok,20261202_1200.json.gz

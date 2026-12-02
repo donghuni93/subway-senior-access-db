@@ -135,7 +135,7 @@
 
 ## 단계별 완료 기준
 
-- 0단계: 스케줄러 실행 기록에서 매시 성공, `07_데이터/snapshots/elevator_status/`에 하루 24개 파일, `collect_log.csv`에 실패 0건 또는 실패 사유 기록
+- 0단계: 스케줄러 실행 기록에서 매시 성공, `07_데이터/1b_원본_수집/elevator_status/`에 하루 24개 파일, `collect_log.csv`에 실패 0건 또는 실패 사유 기록
 - 2단계: `03_sql/02_checks.sql`의 점검 질의가 모두 0행, LOAD_LOG에 적재마다 1건 이상, 같은 적재를 두 번 실행해도 행 수 동일
 - 코드: `uv run ruff check`, `uv run pytest` 통과 (OUTAGE 상태 전이 테스트 포함)
 
@@ -154,10 +154,10 @@
 ```powershell
 # 처음부터 다시 만들 때 (저장소 루트에서)
 uv run python 03_본프로젝트/05_코드/fetch_reference.py     # 기준 정보·승하차 API 원본 내려받기 (1회)
-#   2025 전체 승하차·역사심도 파일은 07_데이터/raw/file/에 있음 (공공데이터포털 15048032, 15071319)
+#   2025 전체 승하차·역사심도 파일은 07_데이터/1a_원본_기준/B_이용량·A_역정보/에 있음 (공공데이터포털 15048032, 15071319)
 uv run python 03_본프로젝트/05_코드/fetch_ridership_2026.py  # ver2: 2026 일별·월별 시간대 승하차 원본 (서울 열린데이터광장)
 uv run python 03_본프로젝트/05_코드/fetch_datagokr.py       # ver2: 서울 인구·승강기안전공단 원본 (공공데이터포털, .env의 DATA_GO_KR_KEY)
-uv run python 03_본프로젝트/05_코드/preprocess.py          # 원본 → 07_데이터/clean/*.csv (약 25초). ver2 자료만: --ver2
+uv run python 03_본프로젝트/05_코드/preprocess.py          # 원본 → 07_데이터/2_정제/*.csv (약 25초). ver2 자료만: --ver2
 Get-Content -Raw -Encoding UTF8 03_본프로젝트/03_sql/01_schema.sql | mysql --login-path=endb   # DB 다시 만들기 (기존 데이터 삭제)
 uv run python 03_본프로젝트/05_코드/load_db.py             # CSV → MySQL + 시간대 프로필 계산 (약 1분, 다시 실행해도 결과 동일)
 mysql --login-path=endb subway_access_db < 03_본프로젝트/03_sql/04_views.sql    # 뷰 만들기
@@ -173,5 +173,5 @@ uv run python 03_본프로젝트/05_코드/compare_outage_metrics.py # ver2: 고
 uv run pytest 03_본프로젝트/06_테스트                      # 테스트 74건
 ```
 
-- 수집: 작업 스케줄러 `ENDB_SubwayCollect`가 매시 `run_collect.cmd`를 실행한다. 수집(`collect.py`) 뒤 `preprocess.py --live` → `load_db.py --live`로 승강기·비가동·출입구 테이블을 DB에 바로 반영한다(약 2초, 로그 `07_데이터/snapshots/db_refresh.log`).
+- 수집: 작업 스케줄러 `ENDB_SubwayCollect`가 매시 `run_collect.cmd`를 실행한다. 수집(`collect.py`) 뒤 `preprocess.py --live` → `load_db.py --live`로 승강기·비가동·출입구 테이블을 DB에 바로 반영한다(약 2초, 로그 `07_데이터/1b_원본_수집/db_refresh.log`).
 - 군집 분석은 승강기 수집이 3일(72시간) 이상 쌓이면 비가동 지표를 포함해 다시 실행한다. 중간 점검(12/2)과 수집 종료 후(12/8)에 `analysis.py` → `visualize.py`를 다시 돌린다.

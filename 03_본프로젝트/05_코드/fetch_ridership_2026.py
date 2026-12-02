@@ -5,7 +5,7 @@
 - monthly: OA-12252 서울시 지하철 호선별 역별 시간대별 승하차 인원(CardSubwayTime). 역 × 월 × 시간대.
            2025-01 ~ 마지막 공개 월. 2025 시간대 패턴을 2026에 빌려 써도 되는지 검증하는 데 쓴다.
 
-저장: 07_데이터/raw/api/ridership_daily_2026.json.gz, ridership_monthly_hour.json.gz
+저장: 07_데이터/1a_원본_기준/<묶음>/ridership_daily_2026.json.gz, ridership_monthly_hour.json.gz
       ({"name", "service", "dataset", "fetched_at", "periods", "rows"}) — fetch_reference.py와 같은 형식
 사용: python 05_코드/fetch_ridership_2026.py [daily|monthly ...]   # 생략 시 둘 다
 """
@@ -18,9 +18,9 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
-from collect import BASE_URL, PROJECT_DIR, http_get_json, load_api_key
+from collect import BASE_URL, http_get_json, load_api_key
+from data_paths import raw_path
 
-RAW_API_DIR = PROJECT_DIR / "07_데이터" / "raw" / "api"
 PAGE = 1000
 
 
@@ -48,10 +48,10 @@ def fetch_period(key: str, service: str, period: str) -> list[dict]:
 
 
 def save(name: str, service: str, dataset: str, periods: list[str], rows: list[dict], started: datetime) -> None:
-    RAW_API_DIR.mkdir(parents=True, exist_ok=True)
     doc = {"name": name, "service": service, "dataset": dataset,
            "fetched_at": started.isoformat(timespec="seconds"), "periods": periods, "rows": rows}
-    path = RAW_API_DIR / f"{name}.json.gz"
+    path = raw_path(f"{name}.json.gz")
+    path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False)
     print(f"{name}: 기간 {len(periods)}개, {len(rows)}행 저장 → {path.name}", flush=True)

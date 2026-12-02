@@ -6,7 +6,7 @@
                건물명 '서울교통공사'로 서울·경기·인천을 검색한다. 설치일·최근 검사 판정·유지보수업체 등 제원 정보.
 
 인증키: 환경변수 DATA_GO_KR_KEY 또는 저장소 루트 .env의 DATA_GO_KR_KEY(일반 인증키, Decoding). 로그에 남기지 않는다.
-저장: 07_데이터/raw/api/{population_seoul,elevator_kesa}.json.gz  ({"name", "service", "dataset", "fetched_at", "rows"})
+저장: 07_데이터/1a_원본_기준/<묶음>/{population_seoul,elevator_kesa}.json.gz  ({"name", "service", "dataset", "fetched_at", "rows"})
 사용: python 05_코드/fetch_datagokr.py [population|elevator ...]   # 생략 시 둘 다
 응답이 느려(한 번에 30초 넘게 걸리기도 한다) 요청마다 최대 5번, 대기 시간을 늘려 가며 다시 시도한다.
 """
@@ -23,9 +23,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-from collect import PROJECT_DIR, REPO_ROOT
+from collect import REPO_ROOT
+from data_paths import raw_path
 
-RAW_API_DIR = PROJECT_DIR / "07_데이터" / "raw" / "api"
 POP_URL = "https://apis.data.go.kr/1741000/admmSexdAgePpltn/selectAdmmSexdAgePpltn"
 ELV_URL = "https://apis.data.go.kr/B553664/ElevatorInformationService/getElevatorListM"
 SEOUL = "1100000000"  # 행정기관코드: 서울특별시
@@ -58,10 +58,10 @@ def get(url: str, params: dict, key: str) -> bytes:
 
 
 def save(name: str, service: str, dataset: str, rows: list[dict], started: datetime) -> None:
-    RAW_API_DIR.mkdir(parents=True, exist_ok=True)
     doc = {"name": name, "service": service, "dataset": dataset,
            "fetched_at": started.isoformat(timespec="seconds"), "rows": rows}
-    path = RAW_API_DIR / f"{name}.json.gz"
+    path = raw_path(f"{name}.json.gz")
+    path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False)
     print(f"{name}: {len(rows)}행 저장 → {path.name}", flush=True)

@@ -1,4 +1,4 @@
-"""정제 CSV(07_데이터/clean) → MySQL subway_access_db 적재 (삽입 SQL, pymysql).
+"""정제 CSV(07_데이터/2_정제) → MySQL subway_access_db 적재 (삽입 SQL, pymysql).
 
 - 접속 정보는 MySQL login-path 'endb'(%APPDATA%/MySQL/.mylogin.cnf)에서 읽는다. 코드·.env에 비밀번호를 두지 않는다.
 - 같은 CSV를 다시 적재해도 결과가 같다(INSERT ... ON DUPLICATE KEY UPDATE).
@@ -20,7 +20,7 @@ import pandas as pd
 import pymysql
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-CLEAN = PROJECT_DIR / "07_데이터" / "clean"
+CLEAN = PROJECT_DIR / "07_데이터" / "2_정제"  # data_paths.CLEAN과 같다
 DB = "subway_access_db"
 BATCH = 5000
 

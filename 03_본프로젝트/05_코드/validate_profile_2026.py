@@ -1,6 +1,6 @@
 """2025년 시간대 이용 패턴을 2026년에 빌려 써도 되는지 검증한다(DB 불필요).
 
-근거 자료: OA-12252 역 × 월 × 시간대 승하차(07_데이터/raw/api/ridership_monthly_hour.json.gz, fetch_ridership_2026.py).
+근거 자료: OA-12252 역 × 월 × 시간대 승하차(07_데이터/1a_원본_기준/B_이용량/ridership_monthly_hour.json.gz, fetch_ridership_2026.py).
 2025년과 2026년의 같은 달끼리, 1~8호선 역마다 24개 시간대(04시~익일 03시) 승차+하차 벡터를 비교한다.
 - 모양: 피어슨 상관계수(1에 가까우면 몇 시에 붐비는가가 같다)
 - 규모: 2026 합계 ÷ 2025 합계
@@ -16,10 +16,11 @@ import json
 
 import pandas as pd
 from collect import PROJECT_DIR
+from data_paths import CLEAN, raw_path
 from preprocess import station_key
 
-RAW = PROJECT_DIR / "07_데이터" / "raw" / "api" / "ridership_monthly_hour.json.gz"
-STATION_CSV = PROJECT_DIR / "07_데이터" / "clean" / "station.csv"
+RAW = raw_path("ridership_monthly_hour.json.gz")
+STATION_CSV = CLEAN / "station.csv"
 OUT_DIR = PROJECT_DIR / "04_결과" / "csv" / "검증"
 HOURS = list(range(4, 24)) + [0, 1, 2, 3]  # API 열 HR_4 … HR_23, HR_0 … HR_3
 LINES = {f"{i}호선": i for i in range(1, 9)}

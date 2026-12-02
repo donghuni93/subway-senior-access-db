@@ -8,8 +8,8 @@ API 응답을 가공하지 않고 시각별 JSON 파일로 저장한다. DB 적�
     python 05_코드/collect.py elevator_status # 일부 소스만
 
 저장 위치:
-    07_데이터/snapshots/{source}/YYYYMMDD_HHMM.json.gz  (gzip 압축 JSON. 읽기: gzip.open(p, "rt", encoding="utf-8"))
-    07_데이터/snapshots/collect_log.csv  (수집 시각, 소스, 결과, 행 수, API 전체 건수, 메시지)
+    07_데이터/1b_원본_수집/{source}/YYYYMMDD_HHMM.json.gz  (gzip 압축 JSON. 읽기: gzip.open(p, "rt", encoding="utf-8"))
+    07_데이터/1b_원본_수집/collect_log.csv  (수집 시각, 소스, 결과, 행 수, API 전체 건수, 메시지)
 
 인증키는 환경변수 SEOUL_API_KEY 또는 프로젝트 폴더 또는 저장소 루트의 .env에서 읽으며, 로그에 남기지 않는다.
 """
@@ -29,7 +29,7 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]  # 03_본프로젝트
 REPO_ROOT = PROJECT_DIR.parent
-SNAPSHOT_DIR = PROJECT_DIR / "07_데이터" / "snapshots"
+SNAPSHOT_DIR = PROJECT_DIR / "07_데이터" / "1b_원본_수집"  # 서버 사본이 독립 실행되므로 data_paths를 import하지 않는다
 LOG_PATH = SNAPSHOT_DIR / "collect_log.csv"
 
 BASE_URL = "http://openapi.seoul.go.kr:8088"
