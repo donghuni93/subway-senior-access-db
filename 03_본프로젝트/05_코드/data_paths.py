@@ -21,7 +21,7 @@ CATEGORY = {  # 원본 파일 이름 → 묶음 폴더
     "B_이용량": ["ridership_senior.json.gz", "ridership_all.json.gz", "ridership_daily_2026.json.gz",
               "ridership_monthly_hour.json.gz", "OA-12921_승하차_20251231.csv"],
     "C_고령인구": ["population_seoul.json.gz"],
-    "D_승강기배경": ["elevator_kesa.json.gz"],
+    "D_승강기배경": ["elevator_kesa.json.gz", "es_install_20260901.csv"],  # 설치현황: data.go.kr 15044260 (cp949)
 }
 _FOLDER_OF = {name: folder for folder, names in CATEGORY.items() for name in names}
 
