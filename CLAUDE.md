@@ -9,7 +9,7 @@
 |---|---|---|
 | 스킬 | `kb-answer` | DB 이론·설계·SQL 질문에 강의 출처를 붙여 답할 때 |
 | 스킬 | `design-trace` | 스키마·SQL을 바꾼 뒤 설계 근거 추적표 갱신 |
-| 스킬 | `final-report` | 최종보고서(12/10)·발표(12/10 이후)·증빙 zip |
+| 스킬 | `final-report` | 최종보고서(12/10)·발표(12/11 14:00)·증빙 zip |
 | 에이전트 | `kb-design-reviewer` | 설계·추적표·보고서 설계 절이 강의와 맞는지 읽기 전용 검토 |
 | 훅 | `guard_paths` | `00_지식베이스/raw/`, `.env` 수정 차단 |
 | 훅 | `ruff_after_edit` | .py 수정 후 ruff check |

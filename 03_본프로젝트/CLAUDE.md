@@ -23,7 +23,7 @@
 
 ## 명령 (저장소 루트에서)
 ```
-uv run pytest 03_본프로젝트/06_테스트          # 74건 통과가 기준선 (12/2 ver2)
+uv run pytest 03_본프로젝트/06_테스트          # 92건 통과가 기준선 (12/6)
 uv run ruff check 03_본프로젝트
 uv run streamlit run 03_본프로젝트/05_코드/app.py          # 대시보드 8501 (MySQL 필요)
 uv run python 03_본프로젝트/05_코드/analysis.py            # 재분석 후 visualize.py
