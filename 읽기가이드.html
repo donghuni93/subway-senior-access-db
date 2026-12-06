@@ -2581,7 +2581,7 @@ if __name__ == &quot;__main__&quot;:
 </tr>
 <tr>
 <td>테스트</td>
-<td>pytest 90건 중 89건 통과(12/7). 실패 1건 <code>test_outage_flagged_view_matches_python_rules</code>는 고장 표시·횟수는 모두 같고 진행 중 고장의 dur_h만 64행에서 1시간 다르다. 테스트가 12/7 00:00 이후 새로 쌓인 스냅샷으로 Python 쪽을 다시 계산하기 때문으로 보이며, 정제 결과 CSV와 뷰는 2,522행 모두 일치한다. 제약 위반 테스트 T1~T33 모두 기대한 오류 (12/7)</td>
+<td>pytest 91건 모두 통과(12/7 재실행). 앞서 진행 중 고장의 dur_h가 1시간 달라 실패했던 <code>test_outage_flagged_view_matches_python_rules</code>도 지금은 통과한다. 정제 결과 CSV와 뷰는 2,522행 모두 일치한다. 제약 위반 테스트 T1~T33 모두 기대한 오류 (12/7)</td>
 </tr>
 <tr>
 <td>설계 문서</td>
