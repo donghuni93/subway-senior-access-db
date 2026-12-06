@@ -23,7 +23,7 @@ from collections import defaultdict
 from datetime import datetime
 
 import pandas as pd
-from data_paths import CLEAN, SNAP, raw_path
+from data_paths import CLEAN, COLLECT_END, SNAP, raw_path, snapshot_files
 
 # 공공데이터포털에서 내려받은 파일
 RIDERSHIP_2025_FILE = raw_path("OA-12921_승하차_20251231.csv")  # data.go.kr 15048032
@@ -43,7 +43,7 @@ def load_raw(name: str) -> list[dict]:
 
 def load_snapshots(source: str) -> list[dict]:
     docs = []
-    for p in sorted((SNAP / source).glob("*.json.gz")):
+    for p in snapshot_files(source):
         with gzip.open(p, "rt", encoding="utf-8") as f:
             docs.append(json.load(f))
     return docs
@@ -219,8 +219,31 @@ def build_transfer(by_name) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- 승강기
-def build_elevator(by_code) -> pd.DataFrame:
-    """모든 스냅샷에 한 번이라도 나온 승강기를 모은다(같은 승강기는 마지막 관측값). elevator_no는 DB가 부여한다."""
+# 수집 중 이름이 바뀐 승강기 통합표(팀원 고장 정제 규칙 R1: 일련번호가 같으면 한 기기).
+# preprocess_spec.py가 만든다(옛 이름 → 마지막에 관측된 이름). 표가 없으면 이름을 그대로 쓴다.
+RENAME_CSV = CLEAN / "elevator_rename.csv"
+
+
+def load_rename(path=RENAME_CSV) -> dict[tuple[int, str], str]:
+    """(역번호, 옛 이름) → 대표 이름. A→B, B→C처럼 이어지면 마지막 이름(C)까지 따라간다."""
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    step = {(int(r.station_no), r.old_nm): r.new_nm for r in df.itertuples()}
+    out = {}
+    for (sno, old), new in step.items():
+        seen = {old}
+        while (sno, new) in step and new not in seen:
+            seen.add(new)
+            new = step[(sno, new)]
+        out[(sno, old)] = new
+    return out
+
+
+def build_elevator(by_code, rename: dict | None = None) -> pd.DataFrame:
+    """모든 스냅샷에 한 번이라도 나온 승강기를 모은다(같은 승강기는 마지막 관측값). elevator_no는 DB가 부여한다.
+    rename(통합표)에 있는 옛 이름은 대표 이름으로 바꿔 한 행으로 모은다."""
+    rename = rename or {}
     fclt = {}
     for doc in load_snapshots("elevator_ev"):
         fclt.update({(r["stnCd"], r["fcltNm"]): r["fcltNo"] for r in doc["rows"]})
@@ -232,11 +255,12 @@ def build_elevator(by_code) -> pd.DataFrame:
             if r["STN_CD"] not in by_code:
                 note("elevator", f"{r['STN_CD']} {r['STN_NM']}", "역코드가 역 목록에 없음")
                 continue
-            k = (by_code[r["STN_CD"]], r["ELVTR_NM"])
+            sno = by_code[r["STN_CD"]]
+            k = (sno, rename.get((sno, r["ELVTR_NM"]), r["ELVTR_NM"]))
             rows[k] = {
                 "station_no": k[0],
                 "kind": r["ELVTR_SE"],
-                "elevator_nm": r["ELVTR_NM"],
+                "elevator_nm": k[1],
                 "location": r["INSTL_PSTN"],
                 "section": r["OPR_SEC"],
                 "fclt_no": fclt.get((r["STN_CD"], r["ELVTR_NM"])),
@@ -374,13 +398,17 @@ def outage_intervals(observations: list[tuple[datetime, dict[tuple, str]]]) -> l
     return sorted(out, key=lambda r: (r["key"], r["seq"]))
 
 
-def build_outage(elevators: pd.DataFrame, by_code) -> pd.DataFrame:
+def build_outage(elevators: pd.DataFrame, by_code, rename: dict | None = None) -> pd.DataFrame:
+    """rename은 build_elevator와 같은 통합표. 구간을 계산하기 전에 이름을 바꿔야 이름이 바뀌기 전에 열린 고장이
+    새 이름의 관측으로 닫히고 seq가 이어진다."""
+    rename = rename or {}
     known = set(zip(elevators.station_no, elevators.elevator_nm))
     obs = []
     for doc in load_snapshots("elevator_status"):
         states = {}
         for r in doc["rows"]:
-            k = (by_code.get(r["STN_CD"]), r["ELVTR_NM"])
+            sno = by_code.get(r["STN_CD"])
+            k = (sno, rename.get((sno, r["ELVTR_NM"]), r["ELVTR_NM"]))
             if k in known:
                 states[k] = r["USE_YN"]
         obs.append((parse_ts(doc["collected_at"]), states))
@@ -426,10 +454,32 @@ def build_exit_closure(by_name) -> pd.DataFrame:
     return pd.DataFrame(list(recs.values()), columns=cols)
 
 
-def build_snapshot_log() -> pd.DataFrame:
+TS_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def snapshot_file_times(source: str) -> set[str]:
+    """실제로 남아 있는 스냅샷 파일의 수집 시각. 비가동 구간(build_outage)은 이 시각들로만 계산된다."""
+    out = set()
+    for p in snapshot_files(source):
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            out.add(parse_ts(json.load(f)["collected_at"]).strftime(TS_FMT))
+    return out
+
+
+def build_snapshot_log(file_times: dict[str, set[str]] | None = None) -> pd.DataFrame:
+    """수집 기록(collect_log.csv) → 적재 기록. 기록상 'ok'인데 그 시각의 파일이 없으면 'skip'으로 바꾼다.
+    서버 스냅샷을 합칠 때 같은 시간대 파일이 하나만 남아 기록만 있는 시각이 생긴다(12/7 확인 55건).
+    수집 공백 뷰(v_collect_gap)와 고장 정제 뷰가 실제로 비가동을 계산한 시각만 보도록 한다."""
     log = pd.read_csv(SNAP / "collect_log.csv", encoding="utf-8-sig")
-    log = log[log.message.astype(str).str.endswith(".json.gz") | (log.result != "ok")]
-    log["run_at"] = log.collected_at.map(lambda s: parse_ts(s).strftime("%Y-%m-%d %H:%M:%S"))
+    log = log[log.message.astype(str).str.endswith(".json.gz") | (log.result != "ok")].copy()
+    log["run_at"] = log.collected_at.map(lambda s: parse_ts(s).strftime(TS_FMT))
+    log = log[log.run_at < COLLECT_END]  # 수집 기간 끝 이후 기록은 뺀다(data_paths.COLLECT_END)
+    if file_times is None:
+        file_times = {s: snapshot_file_times(s) for s in log.source.unique()}
+    has_file = pd.Series([r in file_times.get(s, set()) for s, r in zip(log.source, log.run_at)], index=log.index)
+    no_file = (log.result == "ok") & ~has_file
+    log.loc[no_file, "message"] = "파일 없음: " + log.loc[no_file, "message"].astype(str)
+    log.loc[no_file, "result"] = "skip"
     return log.rename(columns={"row_count": "row_cnt"})[["source", "run_at", "row_cnt", "result", "message"]]
 
 
@@ -472,9 +522,10 @@ def main(argv: list[str]) -> None:
         for raw_name, (name, build) in VER2_BUILDERS.items():
             if raw_path(f"{raw_name}.json.gz").exists():
                 outputs[name] = build(station)
-    elevator = build_elevator(by_code)
+    rename = load_rename()
+    elevator = build_elevator(by_code, rename)
     outputs["elevator"] = elevator
-    outputs["outage"] = build_outage(elevator, by_code)
+    outputs["outage"] = build_outage(elevator, by_code, rename)
     outputs["exit_closure"] = build_exit_closure(by_name)
     outputs["snapshot_log"] = build_snapshot_log()
     if not live:

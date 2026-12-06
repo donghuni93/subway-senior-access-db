@@ -185,14 +185,71 @@ def test_priority_grade_rules_and_order():
         else:
             want = 5
         assert r.grade == want, r.complex_nm
-    # 순서: 등급 오름차순, 같은 등급 안에서는 EV 1대당 관측 비가동 시간 내림차순
+    # 순서: 등급 오름차순, 같은 등급 안에서는 EV 1대당 고장 건수 내림차순
     assert pr.grade.is_monotonic_increasing
     for _, grp in pr.groupby("grade"):
-        assert grp.ev_hours_per_ev.dropna().is_monotonic_decreasing
+        assert grp.ev_count_per_ev.dropna().is_monotonic_decreasing
     assert list(pr.priority_rank) == list(range(1, len(pr) + 1))
     # 관측 비가동 시간 합 = v_outage(EV) 합(시작 시각을 아는지와 관계없이 관측 시간 전부)
     total = float(db.query("SELECT COALESCE(SUM(hours), 0) AS h FROM v_outage WHERE kind = 'EV'").h.iloc[0])
     assert abs(float(pr.ev_hours_obs.sum()) - total) < 0.05
+
+
+def test_unit_priority_grade_rules_and_order():
+    """v_unit_priority의 등급을 열 값에서 파이썬으로 다시 계산해 대조한다."""
+    up = db.unit_priority()
+    assert len(up) == int(db.query("SELECT COUNT(*) AS n FROM elevator").n.iloc[0])
+    assert up.elevator_no.is_unique
+    cut_ids = set(db.ev_cut().complex_id.astype(int))
+    is_ev = up.kind == "EV"
+    in_cut = is_ev & up.complex_id.astype(int).isin(cut_ids)
+    no_alt_hit = is_ev & (up.n_alt == 0) & ((up.n_outage > 0) | (up.is_down_now == 1))
+    age = up.age_years.astype(float).fillna(0)
+    want = pd.Series(5, index=up.index)
+    want[(is_ev & (up.n_alt == 0)) | (age >= 20) | (up.inspect_issue == 1)] = 4
+    want[up.n_outage >= 1] = 3
+    want[(up.n_outage >= 3) | (up.n_long_term >= 1)] = 2
+    want[in_cut | no_alt_hit] = 1
+    bad = up[up.grade != want]
+    assert bad.empty, bad[["elevator_no", "kind", "grade", "n_outage", "n_alt"]].head().to_string()
+    assert not ((up.kind == "ES") & (up.grade == 1)).any()  # 에스컬레이터는 1등급이 없다
+    # 순서: UNIT_PRIORITY_ORDER = grade, n_outage DESC, n_outage_days DESC, impact_sum DESC, elevator_no
+    imp = up.impact_sum.astype(float).fillna(0)
+    ordered = up.assign(_imp=imp).sort_values(
+        ["grade", "n_outage", "n_outage_days", "_imp", "elevator_no"], ascending=[True, False, False, False, True])
+    assert list(ordered.elevator_no) == list(up.elevator_no)
+    assert list(up.priority_rank) == list(range(1, len(up) + 1))
+
+
+def test_outage_flagged_view_matches_python_rules():
+    """v_outage_flagged(SQL)가 preprocess_outage.flag_outages(파이썬)와 행마다 같다."""
+    import preprocess_outage as po
+    from data_paths import CLEAN
+
+    outage = pd.read_csv(CLEAN / "outage.csv", encoding="utf-8-sig")
+    link = pd.read_csv(CLEAN / "elevator_link.csv", encoding="utf-8-sig")
+    # 파이썬 쪽도 DB가 적재한 수집 시각(load_log의 elevator_status ok)을 그대로 쓴다. 파일 목록을 다시 읽으면
+    # 적재 뒤에 생긴 파일이나 수집 기간 끝(COLLECT_END) 변경 때문에 두 쪽의 시점이 어긋날 수 있다.
+    snaps = pd.to_datetime(db.query("SELECT run_at FROM load_log WHERE source = 'elevator_status' "
+                                    "AND result = 'ok' ORDER BY run_at").run_at).reset_index(drop=True)
+    py = po.flag_outages(outage, link, snaps)
+    py["use_for_count"] = (py.exclude_count == "").astype(int)
+    py["use_for_timing"] = (py.exclude_timing == "").astype(int)
+    py["start_at"] = pd.to_datetime(py.start_at)
+    key = ["station_no", "elevator_nm", "start_at"]
+    flags = [*po.FLAGS, "use_for_count", "use_for_timing"]
+    sql = db.query("SELECT station_no, elevator_nm, start_at, dur_h, dur_bound, "
+                   f"{', '.join(flags)} FROM v_outage_flagged")
+    sql["start_at"] = pd.to_datetime(sql.start_at)
+    assert not py.duplicated(key).any() and not sql.duplicated(key).any()
+    assert len(sql) == len(py), (len(sql), len(py))
+    m = py.merge(sql, on=key, how="outer", suffixes=("_py", "_sql"), indicator=True)
+    assert (m._merge == "both").all(), m._merge.value_counts().to_dict()
+    for c in [*flags, "dur_bound"]:
+        diff = m[m[f"{c}_py"].astype(str) != m[f"{c}_sql"].astype(str)]
+        assert diff.empty, (c, len(diff), diff[key].head(3).to_string())
+    dh = (m.dur_h_py.astype(float) - m.dur_h_sql.astype(float)).abs()
+    assert (dh <= 0.01).all(), (int((dh > 0.01).sum()), float(dh.max()))
 
 
 # MySQL은 숫자 열과 문자열을 비교할 때 앞쪽 숫자만 읽는다('1 OR 1=1' → 1). 그래서 앞 숫자가 실제 complex_id(150~)와
@@ -232,9 +289,10 @@ def test_app_renders_each_view_without_exception():
     page = texts(at)
     assert "시작 시각을 아는" in page and "추정치" in page and "2025년" in page
     assert any(m.label == "시작 시각 모름(누적)" for m in at.metric)
-    assert "우선 관리 역사 상위 20" in page and "가중치 점수 없음" in page  # 질문 3은 SQL 규칙
-    assert any(m.label == "무장애 경로 단절" for m in at.metric)
-    assert any(e.label.startswith("⑦ 부록") for e in at.expander)  # 군집은 부록
+    assert "우선 정비 기기" in page and "가중치 점수 없음" in page
+    assert "기종별 최우선 정비 목록" in page and "엘리베이터 상위" in page and "에스컬레이터 상위" in page  # 질문 3은 SQL 규칙
+    assert "업체 × 설치연도 현황" in page and "기기 위험군" in page
+    assert any(m.label == "1등급 기기" for m in at.metric)
     assert not at.text_input  # 교통약자 화면 위젯은 실행되지 않았다
 
     at.segmented_control[0].set_value("데이터·수집 현황").run()

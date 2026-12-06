@@ -23,11 +23,12 @@
 
 ## 명령 (저장소 루트에서)
 ```
-uv run pytest 03_본프로젝트/06_테스트          # 92건 통과가 기준선 (12/6)
+uv run pytest 03_본프로젝트/06_테스트          # 91건 통과가 기준선 (12/7, 가중 점수 테스트 7건 삭제·기기 단위 테스트 추가)
 uv run ruff check 03_본프로젝트
 uv run streamlit run 03_본프로젝트/05_코드/app.py          # 대시보드 8501 (MySQL 필요)
 uv run python 03_본프로젝트/05_코드/analysis.py            # 재분석 후 visualize.py
 uv run python 03_본프로젝트/05_코드/build_guide_html.py   # 문서를 고치면 읽기 가이드 다시 생성
+uv run python 03_본프로젝트/05_코드/export_dashboard_html.py   # 데이터·app.py 화면을 바꾸면 맨 위 대시보드.html 다시 생성
 ```
 py 파일을 고치면 훅이 ruff를 자동 실행한다.
 

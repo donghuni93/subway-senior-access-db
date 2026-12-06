@@ -24,6 +24,7 @@ import csv
 import io
 import re
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pandas as pd
@@ -129,9 +130,12 @@ def build_es_registry(rows: list[dict], by_name: dict) -> pd.DataFrame:
         rec["serial_no"] = kesa_no(rec["serial_no"])
         out.append(rec)
     df = pd.DataFrame(out)
-    cols = ["serial_no", "station_no", "line_no", "station_nm", "unit_no", "direction", "exit_no",
+    if df.station_no.isna().any():
+        raise ValueError(f"설치현황 역 매칭 실패: {df.loc[df.station_no.isna(), ['line_no', 'station_nm']].values[:5]}")
+    # 호선·역명은 station_no에 종속하므로(이행적 함수 종속) 저장하지 않는다. 역 매칭에만 쓴다.
+    cols = ["serial_no", "station_no", "unit_no", "direction", "exit_no",
             "from_side", "from_floor", "from_detail", "to_side", "to_floor", "to_detail", "width_mm", "base_date"]
-    df = df[cols]
+    df = df[cols].astype({"station_no": int})
     if df.serial_no.duplicated().any():
         raise ValueError("설치현황 일련번호 중복")
     if df.duplicated(["station_no", "unit_no"]).any():
@@ -170,6 +174,42 @@ def build_link(elevator: pd.DataFrame, es_reg: pd.DataFrame | None, kesa_nos: se
     return df
 
 
+# ---------------------------------------------------------------- 이름이 바뀐 승강기 통합표
+RENAME_COLS = ["station_no", "old_nm", "new_nm", "serial_no"]
+
+
+def seen_range() -> dict[tuple[int, str], tuple[str, str]]:
+    """(역번호, 승강기 이름) → (처음 관측 시각, 마지막 관측 시각). 가동현황 스냅샷 기준."""
+    out: dict[tuple[int, str], tuple[str, str]] = {}
+    for doc in load_snapshots("elevator_status"):
+        ts = doc["collected_at"]
+        for r in doc["rows"]:
+            k = (int(r["STN_CD"]), r["ELVTR_NM"])
+            first, _ = out.get(k, (ts, ts))
+            out[k] = (first, ts)
+    return out
+
+
+def build_rename(link: pd.DataFrame, seen: dict, old: pd.DataFrame | None = None) -> pd.DataFrame:
+    """같은 일련번호를 가진 이름들 → 마지막에 관측된 이름 하나(팀원 고장 정제 규칙 R1).
+    두 이름이 같은 시각에 함께 관측됐거나 역이 다르면 이름 변경이 아니므로 묶지 않는다(dup으로 남는다).
+    preprocess.py가 통합을 적용하면 elevator.csv에서 옛 이름이 사라지므로, 이전 표(old)의 행은 그대로 둔다."""
+    rows = []
+    cand = link[link.serial_no.notna() & link.serial_no.duplicated(keep=False)]
+    for serial, g in cand.groupby("serial_no"):
+        keys = [(int(r.station_no), r.elevator_nm) for r in g.itertuples()]
+        if len({s for s, _ in keys}) > 1 or any(k not in seen for k in keys):
+            continue
+        keys.sort(key=lambda k: seen[k][1])
+        if any(seen[a][1] >= seen[b][0] for a, b in pairwise(keys)):  # 관측 기간이 겹침
+            continue
+        rows += [{"station_no": s, "old_nm": nm, "new_nm": keys[-1][1], "serial_no": serial} for s, nm in keys[:-1]]
+    df = pd.DataFrame(rows, columns=RENAME_COLS)
+    if old is not None and len(old):
+        df = pd.concat([old[RENAME_COLS], df]).drop_duplicates(["station_no", "old_nm"], keep="last")
+    return df.sort_values(["station_no", "old_nm"]).reset_index(drop=True)
+
+
 def main(argv: list[str]) -> None:
     es_path = Path(argv[argv.index("--es-csv") + 1]) if "--es-csv" in argv else ES_CSV
     st = pd.read_csv(CLEAN / "station.csv", encoding="utf-8-sig")
@@ -181,8 +221,14 @@ def main(argv: list[str]) -> None:
     if es_reg is None:
         print(f"에스컬레이터 설치현황 없음({es_path}) → ES는 연결하지 않음")
     link = build_link(elevator, es_reg, set(spec.kesa_no))
+    rename_path = CLEAN / "elevator_rename.csv"
+    old = pd.read_csv(rename_path, encoding="utf-8-sig", dtype={"serial_no": str}) if rename_path.exists() else None
+    rename = build_rename(link, seen_range(), old)
+    if (link.link_method == "dup").any():
+        print(f"이름 통합 전 dup {int((link.link_method == 'dup').sum())}행 → preprocess.py를 다시 실행해 통합을 적용한다")
 
-    outputs = {"maint_company": company, "manufacturer": maker, "elevator_spec": spec, "elevator_link": link}
+    outputs = {"maint_company": company, "manufacturer": maker, "elevator_spec": spec, "elevator_link": link,
+               "elevator_rename": rename}
     if es_reg is not None:
         outputs["es_registry"] = es_reg
     for name, df in outputs.items():

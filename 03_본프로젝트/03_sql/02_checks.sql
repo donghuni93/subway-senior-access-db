@@ -11,6 +11,10 @@ UNION ALL SELECT 'station_complex', COUNT(*), COUNT(*) = 0 FROM station_complex
 UNION ALL SELECT 'station', COUNT(*), COUNT(*) = 0 FROM station
 UNION ALL SELECT 'transfer', COUNT(*), COUNT(*) = 0 FROM transfer
 UNION ALL SELECT 'elevator', COUNT(*), COUNT(*) = 0 FROM elevator
+UNION ALL SELECT 'maint_company', COUNT(*), COUNT(*) = 0 FROM maint_company       -- 12/7 기기 단위 전환: 공단 정보 4개 테이블
+UNION ALL SELECT 'manufacturer', COUNT(*), COUNT(*) = 0 FROM manufacturer
+UNION ALL SELECT 'elevator_spec', COUNT(*), COUNT(*) = 0 FROM elevator_spec
+UNION ALL SELECT 'es_registry', COUNT(*), COUNT(*) = 0 FROM es_registry
 UNION ALL SELECT 'ridership', COUNT(*), COUNT(*) = 0 FROM ridership
 UNION ALL SELECT 'ridership_profile', COUNT(*), COUNT(*) = 0 FROM ridership_profile
 UNION ALL SELECT 'cluster_run', COUNT(*), COUNT(*) = 0 FROM cluster_run
@@ -27,6 +31,12 @@ SELECT 'ridership_orphan' AS chk, COUNT(*) AS bad FROM ridership r LEFT JOIN sta
 UNION ALL SELECT 'ridership_daily_orphan', COUNT(*) FROM ridership_daily r LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
 UNION ALL SELECT 'elevator_orphan', COUNT(*) FROM elevator e LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
 UNION ALL SELECT 'outage_orphan', COUNT(*) FROM outage o LEFT JOIN elevator e USING (elevator_no) WHERE e.elevator_no IS NULL
+UNION ALL SELECT 'elevator_kesa_orphan', COUNT(*) FROM elevator e LEFT JOIN elevator_spec p USING (kesa_no)
+          WHERE e.kesa_no IS NOT NULL AND p.kesa_no IS NULL
+UNION ALL SELECT 'spec_maint_orphan', COUNT(*) FROM elevator_spec p LEFT JOIN maint_company m USING (maint_cd) WHERE m.maint_cd IS NULL
+UNION ALL SELECT 'spec_maker_orphan', COUNT(*) FROM elevator_spec p LEFT JOIN manufacturer m USING (maker_cd) WHERE m.maker_cd IS NULL
+UNION ALL SELECT 'es_registry_orphan', COUNT(*) FROM es_registry r LEFT JOIN station s USING (station_no) WHERE s.station_no IS NULL
+UNION ALL SELECT 'cluster_result_elevator_orphan', COUNT(*) FROM cluster_result r LEFT JOIN elevator e USING (elevator_no) WHERE e.elevator_no IS NULL
 UNION ALL SELECT 'cluster_result_orphan', COUNT(*) FROM cluster_result r LEFT JOIN cluster_type t USING (run_id, cluster_no)
           WHERE t.run_id IS NULL
 UNION ALL SELECT 'complex_without_station', COUNT(*) FROM station_complex c
@@ -42,6 +52,11 @@ UNION ALL SELECT 'outage_two_open', COUNT(*) FROM (
 UNION ALL SELECT 'outage_overlap', COUNT(*) FROM outage a
           JOIN outage b ON b.elevator_no = a.elevator_no AND b.seq > a.seq
           WHERE b.start_at < COALESCE(a.end_at, '9999-12-31') AND a.start_at < COALESCE(b.end_at, '9999-12-31')
+-- 공단 고유번호는 NULL이 아닌 값끼리 중복이 없어야 한다(1:1 관계, uk_elevator_kesa)
+UNION ALL SELECT 'elevator_kesa_dup', COUNT(*) FROM (
+    SELECT kesa_no FROM elevator WHERE kesa_no IS NOT NULL GROUP BY kesa_no HAVING COUNT(*) > 1) t
+-- 비가동 플래그 뷰는 구간 1건당 1행이어야 한다(조인으로 행이 늘거나 줄지 않음)
+UNION ALL SELECT 'outage_flagged_rows', (SELECT COUNT(*) FROM v_outage_flagged) <> (SELECT COUNT(*) FROM outage)
 -- 시작을 모르는 구간은 승강기의 첫 구간(seq = 1)이거나 수집 공백 직후(gap_overlap = 1)일 때만 생길 수 있다
 -- (규칙: 05_코드/preprocess.py outage_intervals, 공백 기준 70분 = GAP_MINUTES = v_collect_gap)
 UNION ALL SELECT 'outage_unknown_not_first', COUNT(*) FROM v_outage WHERE start_known = 0 AND seq <> 1 AND gap_overlap = 0;
@@ -90,12 +105,12 @@ JOIN (
 WHERE p.n <> w.n;
 
 -- 6. 분석 회차와 결과
-SELECT 'cluster_result_count' AS chk, COUNT(*) AS bad FROM cluster_run u  -- 회차별 결과 행 수가 1 ~ 역사 수
+SELECT 'cluster_result_count' AS chk, COUNT(*) AS bad FROM cluster_run u  -- 회차별 결과 행 수가 1 ~ 승강기 수(기기 단위)
 WHERE (SELECT COUNT(*) FROM cluster_result r WHERE r.run_id = u.run_id)
-      NOT BETWEEN 1 AND (SELECT COUNT(*) FROM station_complex)
+      NOT BETWEEN 1 AND (SELECT COUNT(*) FROM elevator)
 UNION ALL SELECT 'cluster_type_vs_k', COUNT(*) FROM cluster_run u      -- 군집 이름 수 = k
 WHERE u.k <> (SELECT COUNT(*) FROM cluster_type t WHERE t.run_id = u.run_id)
-UNION ALL SELECT 'cluster_type_empty', COUNT(*) FROM cluster_type t     -- 역사가 하나도 없는 군집
+UNION ALL SELECT 'cluster_type_empty', COUNT(*) FROM cluster_type t     -- 승강기가 하나도 없는 군집
 WHERE NOT EXISTS (SELECT 1 FROM cluster_result r WHERE r.run_id = t.run_id AND r.cluster_no = t.cluster_no);
 
 -- 6-2. ver2 자료 (2026 일별 이용·서울 인구)

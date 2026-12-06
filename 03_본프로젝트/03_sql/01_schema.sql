@@ -1,7 +1,9 @@
 -- 고령 이용 수요와 승강기 운영 정보를 통합한 서울 지하철 이용 지원 시스템
 -- 물리 스키마 (MySQL 8.0.46, utf8mb4)
 -- 실행: mysql --login-path=endb < 03_sql/01_schema.sql
--- 제안서 표 5의 9개 릴레이션을 실제 API 응답에 맞춰 조정하였다. 변경 이유는 02_설계/03_릴레이션스키마.md 참고.
+-- 제안서 표 5의 9개 릴레이션에서 출발해 실제 API 응답과 설계 변경(ver2·12/7 기기 단위)을 거쳐 테이블 20개가 되었다. 변경 이유는 02_설계/03_릴레이션스키마.md 참고.
+-- 12/7 기기 단위 전환: 공단 기기 정보 4개(maint_company, manufacturer, elevator_spec, es_registry)를 더하고
+--   elevator.kesa_no, cluster_result(기기 단위)를 바꿨다 → 테이블 20개. 결정: docs/intent/기기단위_구현범위_결정.md
 
 DROP DATABASE IF EXISTS subway_access_db;
 CREATE DATABASE subway_access_db DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -58,7 +60,78 @@ CREATE TABLE transfer (
     CONSTRAINT fk_transfer_station FOREIGN KEY (station_no) REFERENCES station (station_no)
 );
 
--- ④ 승강기 (엘리베이터·에스컬레이터)
+-- ④-1 유지관리업체 (12/7 기기 단위 전환, 한국승강기안전공단 15151209)
+--      공단 원본은 기기마다 업체 코드와 업체명을 함께 준다. kesa_no → maint_cd → maint_nm 이행적 함수 종속을
+--      없애려고 분리한다(3NF, 09장 p.34-39). 업체 코드는 사업자·지점 단위라 이름 중복 가능성이 있어 UNIQUE를 두지 않는다.
+CREATE TABLE maint_company (
+    maint_cd  CHAR(9)      NOT NULL COMMENT '공단 유지관리업체 코드',
+    maint_nm  VARCHAR(40)  NOT NULL COMMENT '유지관리업체명',
+    PRIMARY KEY (maint_cd)
+);
+
+-- ④-2 제조사 (분리 이유는 ④-1과 같다). 98개 코드에 이름은 95종이라(같은 이름에 코드가 여럿인 이름 2개, 해당 코드 5개) 이름은 키가 아니다.
+CREATE TABLE manufacturer (
+    maker_cd  CHAR(9)      NOT NULL COMMENT '공단 제조업체 코드',
+    maker_nm  VARCHAR(40)  NOT NULL COMMENT '제조업체명',
+    PRIMARY KEY (maker_cd)
+);
+
+-- ④-3 공단 승강기 제원 (기기 1대 1행). ELEVATOR와 1:1이며 양쪽 모두 선택 참여다
+--      (공단 목록에는 휠체어리프트 등 우리 수집 대상이 아닌 기기가 있고, 우리 승강기 중 일부는 공단 번호를 못 찾는다).
+--      변환 규칙 4-1(08장 p.45-46)에 따라 별도 릴레이션으로 두고, 외래키는 ELEVATOR.kesa_no 한쪽에만 둔다.
+CREATE TABLE elevator_spec (
+    kesa_no            CHAR(7)      NOT NULL COMMENT '공단 고유번호(앞자리 0 보존, 7자리)',
+    kind_nm            VARCHAR(20)  NOT NULL COMMENT '공단 기종명(에스컬레이터·장애인용·승객용 등)',
+    building_nm        VARCHAR(40)  NOT NULL COMMENT '공단 건물명',
+    install_place      VARCHAR(30)  NULL COMMENT '설치장소',
+    first_install_date DATE         NULL COMMENT '최초설치일',
+    install_date       DATE         NULL COMMENT '설치일',
+    model              VARCHAR(30)  NULL COMMENT '모델명',
+    rated_speed        VARCHAR(20)  NULL COMMENT '정격속도(단위 문자열 포함)',
+    rated_cap          VARCHAR(20)  NULL COMMENT '적재인원(EV만)',
+    status_nm          VARCHAR(30)  NOT NULL COMMENT '공단 운행상태',
+    last_inspect_date  DATE         NULL COMMENT '최근 검사일',
+    last_inspect_kind  VARCHAR(10)  NULL COMMENT '최근 검사종류(정기·정밀·수시·설치)',
+    last_result        VARCHAR(20)  NULL COMMENT '최근 검사판정(합격·조건부합격·불합격 등)',
+    maint_cd           CHAR(9)      NOT NULL,
+    maker_cd           CHAR(9)      NOT NULL,
+    PRIMARY KEY (kesa_no),
+    KEY ix_spec_maint (maint_cd),
+    KEY ix_spec_maker (maker_cd),
+    CONSTRAINT fk_spec_maint FOREIGN KEY (maint_cd) REFERENCES maint_company (maint_cd),
+    CONSTRAINT fk_spec_maker FOREIGN KEY (maker_cd) REFERENCES manufacturer (maker_cd),
+    CONSTRAINT ck_spec_install_dates CHECK (
+        first_install_date IS NULL OR install_date IS NULL OR install_date >= first_install_date)
+);
+
+-- ④-4 서울교통공사 에스컬레이터 설치현황 (data.go.kr 15044260, 2026-09-01 기준). 상하행·근접 출입구로 대체 여유를 계산한다.
+--      원본의 호선·역명은 station_no에 종속하므로(이행적 함수 종속) 두지 않는다. 일련번호 14개는 공단 목록에 없어
+--      elevator_spec으로 외래키를 걸지 않는다.
+CREATE TABLE es_registry (
+    serial_no    CHAR(7)           NOT NULL COMMENT '승강기 일련번호(하이픈 제거, 앞자리 0 보존)',
+    station_no   SMALLINT UNSIGNED NOT NULL,
+    unit_no      TINYINT UNSIGNED  NOT NULL COMMENT '역 안 관리번호(호기)',
+    direction    VARCHAR(10)       NOT NULL COMMENT '상행·하행·상/하겸용',
+    exit_no      VARCHAR(20)       NOT NULL COMMENT '근접 출입구(예: 내부, 4번출구)',
+    from_side    CHAR(2)           NOT NULL COMMENT '시작층 지상/지하',
+    from_floor   VARCHAR(10)       NOT NULL,
+    from_detail  VARCHAR(50)       NULL,
+    to_side      CHAR(2)           NOT NULL COMMENT '종료층 지상/지하',
+    to_floor     VARCHAR(10)       NOT NULL,
+    to_detail    VARCHAR(50)       NULL,
+    width_mm     SMALLINT UNSIGNED NULL COMMENT '형폭(mm)',
+    base_date    DATE              NOT NULL COMMENT '데이터 기준일자',
+    PRIMARY KEY (serial_no),
+    UNIQUE KEY uk_es_reg_station_unit (station_no, unit_no),  -- 대체키: 역 안 호기 번호는 하나
+    KEY ix_es_reg_station_exit (station_no, exit_no, direction),
+    CONSTRAINT fk_es_reg_station FOREIGN KEY (station_no) REFERENCES station (station_no),
+    CONSTRAINT ck_es_reg_dir CHECK (direction IN ('상행', '하행', '상/하겸용')),
+    CONSTRAINT ck_es_reg_from_side CHECK (from_side IN ('지하', '지상')),
+    CONSTRAINT ck_es_reg_to_side CHECK (to_side IN ('지하', '지상')),
+    CONSTRAINT ck_es_reg_width CHECK (width_mm IS NULL OR width_mm BETWEEN 500 AND 2000)
+);
+
+-- ④ 승강기 (엘리베이터·에스컬레이터). 수집 중 이름이 바뀐 15대는 정제 단계에서 마지막 이름 하나로 합쳤다(팀원 규칙 R1).
 CREATE TABLE elevator (
     elevator_no  INT UNSIGNED      NOT NULL AUTO_INCREMENT,
     station_no   SMALLINT UNSIGNED NOT NULL,
@@ -67,10 +140,13 @@ CREATE TABLE elevator (
     location     VARCHAR(100)      NULL COMMENT '설치 위치',
     section      VARCHAR(20)       NULL COMMENT '운행 구간(예: B1-1F)',
     fclt_no      VARCHAR(10)       NULL COMMENT 'OA-22740 시설번호 (엘리베이터만)',
+    kesa_no      CHAR(7)           NULL COMMENT '공단 고유번호(1:1 선택 참여, 못 찾은 기기는 NULL)',
     PRIMARY KEY (elevator_no),
     UNIQUE KEY uk_elevator_name (station_no, elevator_nm),
     UNIQUE KEY uk_elevator_fclt (fclt_no),
+    UNIQUE KEY uk_elevator_kesa (kesa_no),                -- 대체키: 1:1 관계를 DB가 강제한다(NULL은 여럿 허용)
     CONSTRAINT fk_elevator_station FOREIGN KEY (station_no) REFERENCES station (station_no),
+    CONSTRAINT fk_elevator_spec FOREIGN KEY (kesa_no) REFERENCES elevator_spec (kesa_no),
     CONSTRAINT ck_elevator_kind CHECK (kind IN ('EV', 'ES'))
 );
 
@@ -126,7 +202,7 @@ CREATE TABLE exit_closure (
     CONSTRAINT ck_closure_period CHECK (end_date IS NULL OR end_date >= start_date)
 );
 
--- ⑧ 분석 회차와 결과 (군집 분석, 역사 단위)
+-- ⑧ 분석 회차와 결과 (군집 분석, 12/7부터 승강기 1대 단위)
 CREATE TABLE cluster_run (
     run_id       SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
     run_at       DATETIME          NOT NULL,
@@ -153,17 +229,17 @@ CREATE TABLE cluster_type (
     CONSTRAINT fk_cluster_run FOREIGN KEY (run_id) REFERENCES cluster_run (run_id) ON DELETE CASCADE
 );
 
+-- 분류(군집유형 M : 승강기 N). 12/7 기기 단위 전환: 대상을 역사(complex_id)에서 승강기(elevator_no)로 바꿨다.
+--   우선순위는 뷰 v_unit_priority의 정렬로만 구하므로 순위·점수 열은 저장하지 않는다.
 CREATE TABLE cluster_result (
     run_id        SMALLINT UNSIGNED NOT NULL,
-    complex_id    SMALLINT UNSIGNED NOT NULL,
+    elevator_no   INT UNSIGNED      NOT NULL,
     cluster_no    TINYINT UNSIGNED  NOT NULL,
-    priority_rank SMALLINT UNSIGNED NULL COMMENT '우선 관리 순위(1이 가장 높음)',
-    priority_score DECIMAL(6,3)     NULL,
-    PRIMARY KEY (run_id, complex_id),
+    PRIMARY KEY (run_id, elevator_no),
     KEY ix_cluster_type (run_id, cluster_no),
     CONSTRAINT fk_cluster_type FOREIGN KEY (run_id, cluster_no) REFERENCES cluster_type (run_id, cluster_no)
         ON DELETE CASCADE,
-    CONSTRAINT fk_cluster_complex FOREIGN KEY (complex_id) REFERENCES station_complex (complex_id)
+    CONSTRAINT fk_cluster_elevator FOREIGN KEY (elevator_no) REFERENCES elevator (elevator_no) ON DELETE CASCADE
 );
 
 -- 집계 테이블(물리 설계상 성능용 파생 데이터): 역사 × 요일구분 × 시간대 평균 이용객.

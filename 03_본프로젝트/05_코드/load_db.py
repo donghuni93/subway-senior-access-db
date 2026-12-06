@@ -2,6 +2,7 @@
 
 - 접속 정보는 MySQL login-path 'endb'(%APPDATA%/MySQL/.mylogin.cnf)에서 읽는다. 코드·.env에 비밀번호를 두지 않는다.
 - 같은 CSV를 다시 적재해도 결과가 같다(INSERT ... ON DUPLICATE KEY UPDATE).
+- ELEVATOR는 CSV에 없는 행을 지우고 공단 번호(elevator_link.csv)를 붙여 넣는다.
 - OUTAGE는 스냅샷 전체로부터 다시 계산한 결과이므로 테이블을 비우고 새로 넣는다(start_known 포함).
 - 테이블별 적재 결과와 수집 스냅샷 기록을 LOAD_LOG에 남긴다.
 
@@ -36,10 +37,28 @@ TABLES: dict[str, tuple[str, list[str], list[str]]] = {
          "complex_id"],
     ),
     "transfer": ("transfer", ["station_no", "to_line", "distance_m", "transfer_sec"], ["distance_m", "transfer_sec"]),
-    "elevator": (
+    # 12/7 기기 단위: 공단 기기 정보(preprocess_spec.py). elevator가 elevator_spec을 참조하므로 그 앞에 둔다.
+    "maint_company": ("maint_company", ["maint_cd", "maint_nm"], ["maint_nm"]),
+    "manufacturer": ("manufacturer", ["maker_cd", "maker_nm"], ["maker_nm"]),
+    "elevator_spec": (
+        "elevator_spec",
+        ["kesa_no", "kind_nm", "building_nm", "install_place", "first_install_date", "install_date", "model",
+         "rated_speed", "rated_cap", "status_nm", "last_inspect_date", "last_inspect_kind", "last_result",
+         "maint_cd", "maker_cd"],
+        ["kind_nm", "building_nm", "install_place", "first_install_date", "install_date", "model", "rated_speed",
+         "rated_cap", "status_nm", "last_inspect_date", "last_inspect_kind", "last_result", "maint_cd", "maker_cd"],
+    ),
+    "es_registry": (
+        "es_registry",
+        ["serial_no", "station_no", "unit_no", "direction", "exit_no", "from_side", "from_floor", "from_detail",
+         "to_side", "to_floor", "to_detail", "width_mm", "base_date"],
+        ["station_no", "unit_no", "direction", "exit_no", "from_side", "from_floor", "from_detail", "to_side",
+         "to_floor", "to_detail", "width_mm", "base_date"],
+    ),
+    "elevator": (  # kesa_no는 elevator_link.csv에서 붙인다(load_elevator)
         "elevator",
-        ["station_no", "kind", "elevator_nm", "location", "section", "fclt_no"],
-        ["kind", "location", "section", "fclt_no"],
+        ["station_no", "kind", "elevator_nm", "location", "section", "fclt_no", "kesa_no"],
+        ["kind", "location", "section", "fclt_no", "kesa_no"],
     ),
     "ridership": (
         "ridership",
@@ -99,8 +118,35 @@ def log(cur, source: str, row_cnt: int, result: str, message: str = "") -> None:
     )
 
 
+# 앞자리 0이 있는 번호·코드는 문자열로 읽는다(공단 번호 0000388 등)
+STR_COLS = {c: str for c in ("fr_code", "fclt_no", "kesa_no", "serial_no", "maint_cd", "maker_cd")}
+
+
 def read(name: str) -> pd.DataFrame:
-    return pd.read_csv(CLEAN / f"{name}.csv", encoding="utf-8-sig", dtype={"fr_code": str, "fclt_no": str})
+    return pd.read_csv(CLEAN / f"{name}.csv", encoding="utf-8-sig", dtype=STR_COLS)
+
+
+def load_elevator(cur) -> int:
+    """ELEVATOR = elevator.csv + elevator_link.csv의 공단 번호.
+    CSV에 없는 행(이름이 바뀌어 합쳐진 옛 이름 등)은 지운다. upsert는 행을 지우지 않으므로 옛 행이 남으면
+    대체키(fclt_no, kesa_no)가 겹쳐 새 이름이 들어가지 못한다. 지운 승강기의 OUTAGE·CLUSTER_RESULT는 CASCADE로 함께 지워지고,
+    OUTAGE는 바로 뒤 load_outage가 다시 채운다."""
+    _, cols, update = TABLES["elevator"]
+    df = read("elevator")
+    link_path = CLEAN / "elevator_link.csv"
+    if link_path.exists():
+        link = read("elevator_link")[["station_no", "elevator_nm", "kesa_no"]]
+        df = df.merge(link, on=["station_no", "elevator_nm"], how="left")
+    else:
+        df["kesa_no"] = None
+    cur.execute("SELECT elevator_no, station_no, elevator_nm FROM elevator")
+    keep = set(zip(df.station_no, df.elevator_nm))
+    gone = [e for e, s, n in cur.fetchall() if (s, n) not in keep]
+    if gone:
+        cur.executemany("DELETE FROM elevator WHERE elevator_no = %s", [(e,) for e in gone])
+    # 같은 대체키를 가진 다른 행과 부딪히지 않도록 바뀔 수 있는 대체키를 먼저 비운다
+    cur.execute("UPDATE elevator SET kesa_no = NULL, fclt_no = NULL")
+    return upsert(cur, "elevator", cols, update, records(df, cols))
 
 
 def load_outage(cur) -> int:
@@ -154,7 +200,7 @@ def refresh_profile(cur) -> int:
     return cur.execute(PROFILE_SQL.format(holidays=holidays))
 
 
-LIVE = ["elevator", "exit_closure", "outage", "load_log"]  # 매시 수집분만 반영
+LIVE = ["elevator", "exit_closure", "outage", "load_log"]  # 매시 수집분만 반영(공단 번호는 elevator_link.csv 그대로)
 
 
 def main(argv: list[str]) -> int:
@@ -169,6 +215,8 @@ def main(argv: list[str]) -> int:
                 try:
                     if table == "outage":
                         n = load_outage(cur)
+                    elif table == "elevator":
+                        n = load_elevator(cur)
                     elif table == "ridership_profile":
                         n = refresh_profile(cur)
                     else:

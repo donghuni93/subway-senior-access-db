@@ -61,3 +61,18 @@ def test_build_link_ev_es_and_duplicate(monkeypatch):
     link = ps.build_link(elevator, es_reg, {"0150001", "1800001", "1800002"})
     assert list(link.link_method) == ["ev_sn", "es_unit", "dup", "dup", "none"]
     assert list(link.kesa_no.fillna("")) == ["0150001", "1800001", "", "", ""]
+
+
+def test_build_rename_picks_last_seen_name_and_keeps_old_rows():
+    link = pd.DataFrame([
+        {"station_no": 150, "elevator_nm": "ES 2호기", "serial_no": "1800002"},
+        {"station_no": 150, "elevator_nm": "ES 내부 2호기", "serial_no": "1800002"},
+        {"station_no": 150, "elevator_nm": "ES 3호기", "serial_no": "1800003"},     # 같은 시각에 둘 다 보임 → 묶지 않음
+        {"station_no": 150, "elevator_nm": "ES 3호기 상행", "serial_no": "1800003"},
+        {"station_no": 150, "elevator_nm": "ES 1호기", "serial_no": "1800001"},
+    ])
+    seen = {(150, "ES 2호기"): ("t1", "t2"), (150, "ES 내부 2호기"): ("t3", "t5"),
+            (150, "ES 3호기"): ("t1", "t5"), (150, "ES 3호기 상행"): ("t2", "t5"), (150, "ES 1호기"): ("t1", "t5")}
+    old = pd.DataFrame([{"station_no": 150, "old_nm": "옛 이름", "new_nm": "ES 1호기", "serial_no": "1800001"}])
+    df = ps.build_rename(link, seen, old)
+    assert df[["old_nm", "new_nm"]].values.tolist() == [["ES 2호기", "ES 내부 2호기"], ["옛 이름", "ES 1호기"]]

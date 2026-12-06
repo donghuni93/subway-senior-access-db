@@ -15,6 +15,17 @@ RAW = DATA / "1a_원본_기준"
 SNAP = DATA / "1b_원본_수집"
 CLEAN = DATA / "2_정제"
 
+# 수집 기간 끝(12/7 팀 결정: 수집은 12/6까지). 이 시각 이후 스냅샷과 수집 기록은 정제에서 읽지 않는다.
+# 수집기는 1b에 계속 파일을 쌓을 수 있지만 1b는 수정하지 않으므로, 읽는 쪽에서 자른다.
+# 파일 이름은 collect.py가 수집 시각으로 짓는 'YYYYMMDD_HHMM.json.gz'이다.
+COLLECT_END = "2026-12-07 00:00:00"
+_END_STEM = COLLECT_END[:4] + COLLECT_END[5:7] + COLLECT_END[8:10] + "_" + COLLECT_END[11:13] + COLLECT_END[14:16]
+
+
+def snapshot_files(source: str) -> list[Path]:
+    """1b_원본_수집/<source>/의 스냅샷 파일 중 수집 기간 안(COLLECT_END 전)의 것만, 이름 순으로."""
+    return [p for p in sorted((SNAP / source).glob("*.json.gz")) if p.name[:13] < _END_STEM]
+
 CATEGORY = {  # 원본 파일 이름 → 묶음 폴더
     "A_역정보": ["station_line.json.gz", "station_coord.json.gz", "station_building.json.gz",
                "station_master.json.gz", "transfer.json.gz", "OA-13305_역사심도.csv"],

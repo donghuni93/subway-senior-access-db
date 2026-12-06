@@ -65,13 +65,13 @@ DOCS: list[Doc] = [
     Doc("2. 설계 문서", "05 물리 스키마", "02_설계/05_물리스키마.md", "md", "타입·CHECK·인덱스·테이블 명세서."),
     Doc("2. 설계 문서", "06 테스트", "02_설계/06_테스트.md", "md", "질의 손계산 대조, 제약 위반, 단위 테스트."),
     Doc("2. 설계 문서", "07 설계 근거 추적표", "02_설계/07_설계근거_추적표.md", "md", "설계 결정마다 강의 개념·쪽수와 우리 데이터 예. 발표 예상 질문 포함."),
-    Doc("2. 설계 문서", "ERD 그림 (16개 테이블)", "02_설계/ERD.png", "image", "draw_erd.py가 DB 스키마에서 생성. ver1의 14개에 ridership_daily, population_senior를 더했다."),
+    Doc("2. 설계 문서", "ERD 그림 (20개 테이블)", "02_설계/ERD.png", "image", "draw_erd.py가 DB 스키마에서 생성. 기기 단위 전환으로 승강기 일련번호·공단 제원·군집 결과 테이블을 더해 20개가 되었다."),
     Doc("2. 설계 문서", "개념적 E-R 그림 (첸 표기)", "02_설계/ER_개념_첸표기.png", "image", "draw_er_chen.py가 강의 표기로 생성."),
     # 3. SQL
     Doc("3. SQL", "01 스키마(DDL)", "03_sql/01_schema.sql", "sql", "실행하면 DB를 지우고 새로 만든다. 주의."),
     Doc("3. SQL", "02 무결성 점검", "03_sql/02_checks.sql", "sql", "모두 0이면 정상."),
-    Doc("3. SQL", "03 질문별 질의", "03_sql/03_queries.sql", "sql", "Q1·Q2 핵심 질의, Q3-1~Q3-5(SQL 기준 우선 관리), 부록 A-1·A-2(군집, ver1 본문 → ver2 부록)."),
-    Doc("3. SQL", "04 뷰", "03_sql/04_views.sql", "sql", "대시보드·질문 3용 뷰 16개(ver1 9개 + v_ev_cut, v_priority, 인구 보정 뷰 등)."),
+    Doc("3. SQL", "03 질문별 질의", "03_sql/03_queries.sql", "sql", "기기 단위 Q1~Q3(Q3-1a 엘리베이터·Q3-1b 에스컬레이터 최우선 목록), 역사 단위 보조 질의 S-1~S-7, 부록 A-1(기기 군집 요약)."),
+    Doc("3. SQL", "04 뷰", "03_sql/04_views.sql", "sql", "대시보드·질문 3용 뷰 21개(기기 단위 v_unit_priority·v_unit_outage·v_outage_flagged, 역 단위 v_ev_cut·v_priority 등)."),
     Doc("3. SQL", "05 제약조건 위반 테스트", "03_sql/05_constraint_tests.sql", "sql", "모두 ERROR여야 정상."),
     # 4. 코드 (데이터 흐름 순서)
     Doc("4. 프로그램", "collect.py: 수집", "05_코드/collect.py", "code", "API 원본을 매시 스냅샷으로 저장 (서버 수집 담당 세션 관리)."),
@@ -79,7 +79,7 @@ DOCS: list[Doc] = [
     Doc("4. 프로그램", "preprocess.py: 정제", "05_코드/preprocess.py", "code", "원본 → 07_데이터/2_정제/*.csv, 역사 묶음, 비가동 구간 계산."),
     Doc("4. 프로그램", "load_db.py: 적재", "05_코드/load_db.py", "code", "CSV → MySQL, 시간대 프로필 계산."),
     Doc("4. 프로그램", "db.py: 질의 모듈", "05_코드/db.py", "code", "화면이 쓰는 매개변수 질의."),
-    Doc("4. 프로그램", "analysis.py: 군집 분석 (부록)", "05_코드/analysis.py", "code", "역사 유형 군집. (ver1 본문 → ver2 부록) 질문 3은 이제 SQL(v_priority, Q3-1~Q3-5)로 답한다."),
+    Doc("4. 프로그램", "analysis.py: 군집 분석 (부록)", "05_코드/analysis.py", "code", "기기 위험군 군집(연식·검사 지적·고장 횟수). 정비 우선순위는 SQL 뷰 v_unit_priority의 규칙 등급이 정하고, 군집은 위험군 설명용이다."),
     Doc("4. 프로그램", "visualize.py: 그림", "05_코드/visualize.py", "code", "04_결과/그림/*.png 생성 (Q1·Q2 그림과 부록 군집 그림)."),
     Doc("4. 프로그램", "app.py: 대시보드", "05_코드/app.py", "code", "Streamlit 3개 화면: 교통약자, 역 관리자, 데이터·수집 현황 (MySQL 필요)."),
     Doc("4. 프로그램", "draw_erd.py: ERD", "05_코드/draw_erd.py", "code", "스키마 → ERD.png."),
@@ -93,10 +93,8 @@ DOCS: list[Doc] = [
     Doc("5. 결과", "부록 군집 프로필", "04_결과/그림/q3_cluster_profile.png", "image", "(ver1 본문 → ver2 부록) 11/17 군집 회차 그림."),
     Doc("5. 결과", "군집 요약", "04_결과/csv/군집/cluster_summary.csv", "csv", "(ver1 본문 → ver2 부록) 군집별 평균 지표."),
     Doc("5. 결과", "k 선정 근거", "04_결과/csv/군집/cluster_k_selection.csv", "csv", "(ver1 본문 → ver2 부록) k별 실루엣."),
-    Doc("5. 결과", "가중합 우선순위 (부록)", "04_결과/csv/우선순위/priority_ranking.csv", "csv", "(ver1 본문 → ver2 부록) 11/17 군집 회차의 가중합 점수 순위. ver2 우선 관리 순서는 03_queries.sql Q3-4."),
     Doc("5. 결과", "군집 진단 (안정성·비교)", "04_결과/csv/군집/cluster_diagnostics.csv", "csv", "(ver1 본문 → ver2 부록) k별 실루엣, 시드·부분표본 ARI, Ward 비교."),
     Doc("5. 결과", "군집 지표 상관", "04_결과/csv/군집/cluster_feature_corr.csv", "csv", "(ver1 본문 → ver2 부록) 입력 지표 사이 상관 행렬."),
-    Doc("5. 결과", "우선 순위 민감도", "04_결과/csv/우선순위/priority_sensitivity.csv", "csv", "(ver1 본문 → ver2 부록) 가중치를 바꿨을 때 상위 20위 겹침."),
 ]
 
 # (분류, 이름, URL, 설명). 서울 열린데이터광장·공공데이터포털은 데이터셋 ID 기준 주소다.
@@ -131,8 +129,8 @@ READING_ORDER = [
     "ver1(main 브랜치)만 보고 싶으면 main 브랜치에서 읽기 가이드를 만든다. 이 가이드는 ver2 기준이다.",
     "../docs/intent/목적_재정의_고장의_무게.md로 ver2의 목적(고장 1건의 무게)과 세 질문의 사슬을 파악한다.",
     "01_문서/현재_상태.md와 ../docs/handoff/ 문서 세 개로 현재 상태, 새 데이터, 남은 일을 확인한다.",
-    "02_설계/01 → 03 → 05 순서로 질문, 릴레이션, 물리 스키마를 본다. ERD.png(16개 테이블)를 옆에 둔다. 왜 그렇게 설계했는지는 02_설계/07 추적표에서 강의 쪽수로 확인한다.",
-    "03_sql/04_views.sql과 03_queries.sql(Q3-1~Q3-5)로 질문 3이 DB에서 무엇을 꺼내는지 본다. 군집은 부록 A-1·A-2이다.",
+    "02_설계/01 → 03 → 05 순서로 질문, 릴레이션, 물리 스키마를 본다. ERD.png(20개 테이블)를 옆에 둔다. 왜 그렇게 설계했는지는 02_설계/07 추적표에서 강의 쪽수로 확인한다.",
+    "03_sql/04_views.sql(v_unit_priority)과 03_queries.sql(Q3-1a·Q3-1b 기종별 최우선 목록)로 질문 3이 DB에서 무엇을 꺼내는지 본다. 군집은 부록 A-1이다.",
     "05_코드/preprocess.py → load_db.py → db.py → app.py 순서로 코드를 읽고, ver2 신규 스크립트(fetch_ridership_2026, fetch_datagokr, validate_profile_2026, compare_outage_metrics)를 본다.",
     "01_문서/진행기록.md에서 설계를 바꾼 이유를 확인한다.",
 ]

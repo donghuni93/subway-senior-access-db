@@ -1,23 +1,25 @@
-"""질문 3: 역사 유형 군집 분석과 우선 관리 순위 → CLUSTER_RUN, CLUSTER_TYPE, CLUSTER_RESULT 저장 (삽입 SQL).
+"""질문 3: 승강기·에스컬레이터(기기) 위험군 군집 분석 → CLUSTER_RUN, RUN_FEATURE, CLUSTER_TYPE, CLUSTER_RESULT 저장 (삽입 SQL).
 
-입력: v_complex_features (역사 단위 지표, 03_sql/04_views.sql)
-지표: 노인 이용 규모(평일 하루 평균, 로그), 노인 비중(%), 수직 이동 거리(|정거장 깊이| m),
-      최대 환승 소요시간(초, 환승 없으면 0), 승강기 1대당 비가동 시간(수집 기간, 로그)
-방법: 표준화 → K-means. k = 2~6을 모두 평가하고, 유형 분석 목적상 k >= 3 중 실루엣 최대를 고른다
+입력: v_elevator_features (기기 단위 지표, 03_sql/04_views.sql). 연식·관리번호가 있는 기기만 들어 있다.
+지표: 연식(년), 검사 지적 여부(0/1), 고장 횟수(수집 기간, 로그)
+      고장 일수는 고장 횟수와 상관이 r = 0.99(12/7 실행)라 사실상 같은 지표다. 둘 다 넣으면 고장이 두 번 반영되고
+      군집 이름의 상위 두 지표를 둘 다 차지하므로 입력에서 뺀다. 고장 일수는 군집 요약과 v_unit_priority 정렬에 남는다.
+      종류(EV/ES)는 군집 입력에 넣지 않는다. 0/1 지표를 하나 더 넣으면 표준화 뒤 종류가 군집을 좌우하기 쉽고,
+      목적이 '지표 조합이 비슷한 기기 묶기'이므로 종류는 군집 요약(EV·ES 대수)에서 구성비로 따로 보여 준다.
+방법: 표준화 → K-means. k = 2~6을 모두 평가하고, 위험군 분석 목적상 k >= 3 중 실루엣 최대를 고른다
       (k = 2는 '두 덩어리로 갈리는가'를 보는 기준선으로만 기록) → 군집 중심으로 이름 붙이기
+      군집 번호는 중심의 표준화 값 합이 큰(위험 지표가 두루 높은) 순으로 1부터 매긴다.
 타당성 점검: 시드 반복·부분표본(80%) 재군집의 ARI, 계층 군집(Ward)과의 ARI·실루엣, 입력 지표 상관(|r| > 0.8 표시)
-우선 관리 점수: 노인 규모·수직 이동·비가동의 백분위 순위 가중합(0.4 / 0.3 / 0.3). 가중치를 바꿔 본 민감도는
-      상위 20위 겹침(Jaccard)으로 따로 저장한다(점수 자체는 바꾸지 않음).
+우선순위: 이 분석은 위험군을 설명하는 용도이며 점수·순위를 매기지 않는다. 정비 우선순위는 SQL 뷰 v_unit_priority의 규칙 등급이 정한다.
 
 사용: python 05_코드/analysis.py
-결과: 04_결과/csv/군집/cluster_k_selection.csv, cluster_summary.csv, priority_ranking.csv,
-      cluster_diagnostics.csv(k별 타당성), cluster_feature_corr.csv(입력 지표 상관), priority_sensitivity.csv(가중치 민감도)
+결과: 04_결과/csv/군집/cluster_k_selection.csv(k별 실루엣), cluster_diagnostics.csv(k별 타당성),
+      cluster_feature_corr.csv(입력 지표 상관), cluster_summary.csv(군집별 기기 수·종류 구성·지표 평균)
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from itertools import product
 from pathlib import Path
 
 import db
@@ -31,43 +33,37 @@ OUT = Path(__file__).resolve().parents[1] / "04_결과"
 
 
 def csv_path(name: str) -> Path:
-    """결과 CSV 위치: 04_결과/csv/우선순위/(priority_*) 또는 04_결과/csv/군집/(cluster_*)."""
-    return OUT / "csv" / ("우선순위" if name.startswith("priority_") else "군집") / name
+    """결과 CSV 위치: 04_결과/csv/군집/."""
+    return OUT / "csv" / "군집" / name
+
+
 K_RANGE = range(2, 7)  # 평가하는 k
-K_MIN_CHOICE = 3  # 고르는 k의 하한. k = 2는 환승역/비환승역 구분 수준이라 유형 분석에는 거칠다(평가·기록만 한다)
+K_MIN_CHOICE = 3  # 고르는 k의 하한. k = 2는 '위험/무난' 이분 수준이라 위험군 분석에는 거칠다(평가·기록만 한다)
 SEED = 42
-MIN_DAYS = 100  # 승하차 자료가 이보다 적은 역사(관리 구간 밖 등)는 제외
 STABILITY_SEEDS = range(10)  # 시드 안정성: 같은 설정으로 시드만 바꿔 다시 군집
 N_SUBSAMPLE = 30  # 부분표본 안정성: 반복 횟수
 SUBSAMPLE_FRAC = 0.8  # 부분표본 비율(비복원 추출)
 HIGH_CORR = 0.8  # 입력 지표 간 |r|이 이보다 크면 중복 지표로 표시
 WEAK_SILHOUETTE = 0.5  # 실루엣이 이보다 낮으면 '약한 구조'로 기록(Kaufman & Rousseeuw: 0.26~0.50 약함)
-TOP_N = 20  # 민감도 분석에서 비교하는 상위 순위 수
-WEIGHT_GRID = (0.2, 0.3, 0.4, 0.5)  # 민감도 분석: 각 가중치 후보(합이 1이 되게 정규화)
 
 FEATURES = {
-    "log_senior": "노인 이용 규모",
-    "senior_pct": "노인 비중",
-    "vertical_m": "수직 이동 거리",
-    "transfer_sec": "환승 소요시간",
-    "log_outage": "승강기 비가동",
+    "age_years": "연식",
+    "inspect_issue": "검사 지적",
+    "log_outage": "고장 횟수",
 }
-WEIGHTS = {"senior_weekday": 0.4, "vertical_m": 0.3, "outage_hours_per_elevator": 0.3}
+OUTAGE_FEATURES = ("log_outage",)  # 수집 기간이 짧으면 쓰지 않는 지표
 
 
 def prepare(f: pd.DataFrame) -> pd.DataFrame:
-    f = f[(f.min_days >= MIN_DAYS) & (f.n_elevator > 0)].copy()
-    num = ["senior_weekday", "senior_pct", "vertical_m", "max_transfer_sec", "outage_hours_per_elevator"]
-    f[num] = f[num].astype(float)
-    f["vertical_m"] = f.vertical_m.fillna(f.vertical_m.median())
-    f["transfer_sec"] = f.max_transfer_sec.fillna(0)
-    f["outage_hours_per_elevator"] = f.outage_hours_per_elevator.fillna(0)
-    f["log_senior"] = np.log1p(f.senior_weekday)
-    f["log_outage"] = np.log1p(f.outage_hours_per_elevator)
+    """연식이 없는 기기를 빼고 지표를 실수로 바꾸며, 고장 지표는 log(1+x)로 치우침을 줄인다."""
+    f = f.dropna(subset=["age_years"]).copy()
+    num = ["age_years", "inspect_issue", "n_outage", "n_outage_days"]
+    f[num] = f[num].fillna(0).astype(float)
+    f["log_outage"] = np.log1p(f.n_outage)
     return f.reset_index(drop=True)
 
 
-MIN_COLLECT_HOURS = 72  # 승강기 수집이 3일 미만이면 비가동 지표는 '지금 고장 중인지'만 반영하므로 쓰지 않는다
+MIN_COLLECT_HOURS = 72  # 승강기 수집이 3일 미만이면 고장 지표는 '지금 고장 중인지'만 반영하므로 쓰지 않는다
 
 
 def collected_hours(period: dict) -> float:
@@ -77,27 +73,28 @@ def collected_hours(period: dict) -> float:
 
 
 def usable_features(f: pd.DataFrame, hours: float) -> list[str]:
-    """분산이 0인 지표와, 수집 기간이 짧을 때의 비가동 지표는 군집 입력에서 뺀다."""
+    """분산이 0인 지표와, 수집 기간이 짧을 때의 고장 지표는 군집 입력에서 뺀다."""
     cols = [c for c in FEATURES if f[c].std() > 1e-9]
     if hours < MIN_COLLECT_HOURS:
-        cols = [c for c in cols if c != "log_outage"]
+        cols = [c for c in cols if c not in OUTAGE_FEATURES]
     return cols
 
 
 def excluded_features(f: pd.DataFrame, hours: float) -> dict[str, str]:
-    """usable_features가 뺀 지표와 그 이유. 비가동은 72시간 규칙과 분산 0 중 실제로 해당하는 이유를 모두 적는다."""
+    """usable_features가 뺀 지표와 그 이유. 72시간 규칙과 분산 0 중 실제로 해당하는 이유를 모두 적는다."""
     out = {}
     for c in FEATURES:
         why = []
         if not f[c].std() > 1e-9:
-            why.append("역사 간 값 차이 없음(분산 0)")
-        if c == "log_outage" and hours < MIN_COLLECT_HOURS:
+            why.append("기기 간 값 차이 없음(분산 0)")
+        if c in OUTAGE_FEATURES and hours < MIN_COLLECT_HOURS:
             why.append(f"수집 {hours:.1f}h < {MIN_COLLECT_HOURS}h")
         if why:
             out[c] = " · ".join(why)
     return out
 
 
+# ───────────────────────── 군집 타당성
 # ───────────────────────── 군집 타당성
 def kmeans_labels(x: np.ndarray, k: int, seed: int = SEED, n_init: int = 20) -> np.ndarray:
     return KMeans(n_clusters=k, n_init=n_init, random_state=seed).fit_predict(x)
@@ -110,7 +107,7 @@ def seed_stability(x: np.ndarray, labels: np.ndarray, k: int, seeds=STABILITY_SE
 
 def subsample_stability(x: np.ndarray, labels: np.ndarray, k: int, n_rep: int = N_SUBSAMPLE,
                         frac: float = SUBSAMPLE_FRAC, seed: int = SEED) -> np.ndarray:
-    """역사의 frac만 뽑아(비복원) 다시 군집했을 때, 뽑힌 역사에서 기준 해와의 ARI."""
+    """기기의 frac만 뽑아(비복원) 다시 군집했을 때, 뽑힌 기기에서 기준 해와의 ARI."""
     rng = np.random.default_rng(seed)
     m = round(frac * len(x))
     out = []
@@ -164,14 +161,13 @@ def high_corr_pairs(corr: pd.DataFrame, threshold: float = HIGH_CORR) -> list[tu
             if abs(corr.loc[a, b]) > threshold]
 
 
+
 def name_clusters(centers_z: pd.DataFrame) -> dict[int, str]:
-    """군집 중심(표준화 값)에서 두드러진 지표 두 개로 이름을 만든다. 예: '노인 비중 높음·수직 이동 거리 큼'"""
+    """군집 중심(표준화 값)에서 두드러진 지표 두 개로 이름을 만든다. 예: '노후·고장 잦음'"""
     words = {
-        "log_senior": ("노인 이용 많음", "노인 이용 적음"),
-        "senior_pct": ("노인 비중 높음", "노인 비중 낮음"),
-        "vertical_m": ("깊은 역", "얕은 역"),
-        "transfer_sec": ("환승 부담 큼", "환승 부담 작음"),
-        "log_outage": ("비가동 잦음", "비가동 적음"),
+        "age_years": ("노후", "신형"),
+        "inspect_issue": ("검사 지적 많음", "검사 지적 적음"),
+        "log_outage": ("고장 잦음", "고장 적음"),
     }
     names = {}
     for c, row in centers_z.iterrows():
@@ -188,75 +184,8 @@ def name_clusters(centers_z: pd.DataFrame) -> dict[int, str]:
     return names
 
 
-# ───────────────────────── 우선 관리 점수
-def effective_weights(use_outage: bool, weights: dict | None = None) -> dict[str, float]:
-    """실제로 쓰는 가중치. 비가동을 쓰지 않을 때는 나머지 가중치를 합이 1이 되게 키운다."""
-    weights = dict(WEIGHTS if weights is None else weights)
-    if not use_outage:
-        weights.pop("outage_hours_per_elevator", None)
-    total = sum(weights.values())
-    return {c: w / total for c, w in weights.items()}
-
-
-def priority(f: pd.DataFrame, use_outage: bool, weights: dict | None = None) -> pd.Series:
-    """백분위 순위 가중합(기본 가중치 WEIGHTS = 0.4 / 0.3 / 0.3)."""
-    score = sum(w * f[c].rank(pct=True) for c, w in effective_weights(use_outage, weights).items())
-    return score.round(3)
-
-
-def priority_rank(f: pd.DataFrame) -> pd.Series:
-    """저장할 순위(1부터). 동점은 평일 노인 이용이 많은 쪽, 그다음 complex_id가 작은 쪽을 앞에 두어
-    입력 행 순서와 관계없이 같은 순위가 나온다."""
-    order = f.sort_values(["priority_score", "senior_weekday", "complex_id"], ascending=[False, False, True]).index
-    return pd.Series(range(1, len(f) + 1), index=order).reindex(f.index)
-
-
-def top_set(score: pd.Series, n: int = TOP_N) -> set:
-    """점수 상위 n개 행 인덱스(동점은 행 순서로. 입력은 complex_id 순이며, 저장 순위는 priority_rank의 보조 기준을 쓴다)."""
-    rank = score.rank(ascending=False, method="first")
-    return set(rank[rank <= n].index)
-
-
-def jaccard(a: set, b: set) -> float:
-    return len(a & b) / len(a | b) if a | b else 1.0
-
-
-def sensitivity(f: pd.DataFrame, use_outage: bool, grid=WEIGHT_GRID, n: int = TOP_N) -> pd.DataFrame:
-    """가중치 조합마다 상위 n위가 기준 가중치(WEIGHTS)와 얼마나 겹치는지. 같은 비율의 조합은 한 번만 남긴다."""
-    base = priority(f, use_outage)
-    base_top = top_set(base, n)
-    base_eff = effective_weights(use_outage)
-    keys = list(WEIGHTS)
-    rows, seen = [], set()
-    for combo in product(grid, repeat=len(keys)):
-        eff = effective_weights(use_outage, dict(zip(keys, combo)))
-        sig = tuple(round(eff.get(c, 0.0), 3) for c in keys)
-        if sig in seen:
-            continue
-        seen.add(sig)
-        s = priority(f, use_outage, dict(zip(keys, combo)))
-        top = top_set(s, n)
-        rows.append({
-            "w_senior": sig[0], "w_vertical": sig[1], "w_outage": sig[2],
-            "is_baseline": int(all(abs(eff.get(c, 0.0) - base_eff.get(c, 0.0)) < 1e-9 for c in keys)),
-            f"top{n}_overlap": len(top & base_top),
-            f"jaccard_top{n}": round(jaccard(top, base_top), 3),
-            "spearman": round(float(s.corr(base, method="spearman")), 3),
-            "outage_in_score": int(use_outage),
-        })
-    return pd.DataFrame(rows).sort_values(f"jaccard_top{n}", ascending=False).reset_index(drop=True)
-
-
-def weights_label(use_outage: bool) -> str:
-    names = {"senior_weekday": "노인", "vertical_m": "수직", "outage_hours_per_elevator": "비가동"}
-    eff = effective_weights(use_outage)
-    text = " ".join(f"{names[c]}{w:.2f}" for c, w in eff.items())
-    return text if use_outage else text + " (비가동 제외 회차: 비가동 포함 회차와 순위 직접 비교 불가)"
-
-
 # ───────────────────────── 저장·실행 (DB 접근은 여기서만)
-OUTPUT_FILES = ("cluster_k_selection.csv", "cluster_diagnostics.csv", "cluster_feature_corr.csv",
-                "priority_sensitivity.csv", "cluster_summary.csv", "priority_ranking.csv")
+OUTPUT_FILES = ("cluster_k_selection.csv", "cluster_diagnostics.csv", "cluster_feature_corr.csv", "cluster_summary.csv")
 
 
 def check_writable(names=OUTPUT_FILES) -> None:
@@ -295,10 +224,8 @@ def save(f: pd.DataFrame, k: int, sil: float, used: list[str], data_until) -> in
                 [(run_id, int(r.cluster_no), r.cluster_nm) for r in types.itertuples()],
             )
             cur.executemany(
-                "INSERT INTO cluster_result (run_id, complex_id, cluster_no, priority_rank, priority_score) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                [(run_id, int(r.complex_id), int(r.cluster_no), int(r.priority_rank), float(r.priority_score))
-                 for r in f.itertuples()],
+                "INSERT INTO cluster_result (run_id, elevator_no, cluster_no) VALUES (%s, %s, %s)",
+                [(run_id, int(r.elevator_no), int(r.cluster_no)) for r in f.itertuples()],
             )
         conn.commit()
         return run_id
@@ -307,39 +234,35 @@ def save(f: pd.DataFrame, k: int, sil: float, used: list[str], data_until) -> in
 
 
 def run() -> dict:
-    f = prepare(db.features())
+    f = prepare(db.unit_features())
     period = db.collect_period()
     hours = collected_hours(period)
     used = usable_features(f, hours)
     dropped = excluded_features(f, hours)
-    use_outage = "log_outage" in used
     x = StandardScaler().fit_transform(f[used])
     diag = diagnose(x)
     k = choose_k(diag)
     km = KMeans(n_clusters=k, n_init=20, random_state=SEED).fit(x)
     labels = km.labels_
 
-    # 군집 번호를 노인 이용 규모 평균 순으로 1부터 다시 매긴다(실행마다 번호가 뒤섞이지 않게)
-    order = pd.Series(f.log_senior.values).groupby(labels).mean().sort_values(ascending=False).index
+    # 군집 번호를 중심의 표준화 값 합이 큰(위험 지표가 두루 높은) 순으로 1부터 다시 매긴다(실행마다 번호가 뒤섞이지 않게)
+    order = pd.Series(km.cluster_centers_.sum(axis=1)).sort_values(ascending=False).index
     remap = {old: new for new, old in enumerate(order, start=1)}
     f["cluster_no"] = [remap[c] for c in labels]
     centers = pd.DataFrame(km.cluster_centers_, columns=used).rename(index=remap).sort_index()
     names = name_clusters(centers)
     f["cluster_nm"] = f.cluster_no.map(names)
-    f["priority_score"] = priority(f, use_outage)
-    f["priority_rank"] = priority_rank(f)
 
-    # 입력 지표 상관: 분산이 있는 후보 지표 전부(군집에서 뺀 비가동도 참고로 포함)
+    # 입력 지표 상관: 분산이 있는 후보 지표 전부(군집에서 뺀 지표도 참고로 포함)
     corr = feature_corr(f, [c for c in FEATURES if f[c].std() > 1e-9])
     pairs = high_corr_pairs(corr)
-    sens = sensitivity(f, use_outage)
 
     sil = float(diag.loc[diag.k == k, "silhouette"].iloc[0])
     check_writable()  # CSV가 잠겨 있으면 DB 저장 전에 멈춘다
     run_id = save(f, k, sil, used, period["last_at"])
-    print(f"승강기 수집 {hours:.1f}시간 → 비가동 지표 {'사용' if use_outage else '제외(' + dropped['log_outage'] + ')'}")
+    print(f"승강기 수집 {hours:.1f}시간 → 제외 지표: {dropped or '없음'}")
     try:
-        write_outputs(f, diag, k, sil, use_outage, dropped, corr, pairs, sens, run_id)
+        write_outputs(f, diag, k, sil, dropped, corr, pairs, run_id)
     except PermissionError as e:  # 확인과 쓰기 사이에 파일이 열린 경우
         print(f"!! run_id={run_id}는 DB에 저장됐지만 {e.filename}을 쓰지 못했습니다. 파일을 닫고 analysis.py를 "
               "다시 실행하면 새 회차로 DB와 CSV가 함께 갱신됩니다(대시보드는 가장 최근 회차를 씁니다).")
@@ -347,8 +270,8 @@ def run() -> dict:
     return {"run_id": run_id, "k": k, "n": len(f)}
 
 
-def write_outputs(f, diag, k, sil, use_outage, dropped, corr, pairs, sens, run_id) -> None:
-    """결과 CSV 6종(OUTPUT_FILES)을 쓰고 요약을 출력한다. 기존 컬럼은 그대로 두고 새 컬럼은 끝에 붙인다."""
+def write_outputs(f, diag, k, sil, dropped, corr, pairs, run_id) -> None:
+    """결과 CSV 4종(OUTPUT_FILES)을 쓰고 요약을 출력한다."""
     for d in {csv_path(n).parent for n in OUTPUT_FILES}:
         d.mkdir(parents=True, exist_ok=True)
     k_table = diag[["k", "silhouette"]].assign(eligible=(diag.k >= K_MIN_CHOICE).astype(int),
@@ -357,64 +280,43 @@ def write_outputs(f, diag, k, sil, use_outage, dropped, corr, pairs, sens, run_i
 
     best_any = int(diag.loc[diag.silhouette.idxmax(), "k"])
     chosen = diag[diag.k == k].iloc[0]
-    notes = [f"k={k} 실루엣 {sil:.3f}" + (" (0.5 미만: 약한 군집 구조, 유형은 경향 요약으로만 해석)"
+    notes = [f"k={k} 실루엣 {sil:.3f}" + (" (0.5 미만: 약한 군집 구조, 위험군은 경향 요약으로만 해석)"
                                          if sil < WEAK_SILHOUETTE else "")]
     if best_any != k:
         notes.append(f"실루엣 최대는 k={best_any}({diag.silhouette.max():.3f})이나 규칙상 k>={K_MIN_CHOICE}에서 선정")
     notes.append(f"시드 ARI {chosen.seed_ari_mean:.2f} / 부분표본 ARI {chosen.subsample_ari_mean:.2f}"
                  f"(최소 {chosen.subsample_ari_min:.2f}) / Ward ARI {chosen.ward_ari:.2f}")
-    notes.append("비가동 포함" if use_outage else f"비가동 제외({dropped['log_outage']})")
-    others = [f"{FEATURES[c]}({why})" for c, why in dropped.items() if c != "log_outage"]
-    if others:
-        notes.append("입력 제외: " + ", ".join(others))
+    if dropped:
+        notes.append("입력 제외: " + ", ".join(f"{FEATURES[c]}({why})" for c, why in dropped.items()))
     if pairs:
         notes.append("상관 높은 지표: " + ", ".join(f"{a}~{b} r={r:.2f}" for a, b, r in pairs))
     run_note = " · ".join(notes)
 
-    diag.assign(run_id=run_id, chosen=(diag.k == k).astype(int),
-                outage_in_input=int(use_outage), n_complex=len(f)).round(4).to_csv(
+    diag.assign(run_id=run_id, chosen=(diag.k == k).astype(int), n_unit=len(f)).round(4).to_csv(
         csv_path("cluster_diagnostics.csv"), index=False, encoding="utf-8-sig")
     corr.round(3).rename_axis("feature").to_csv(csv_path("cluster_feature_corr.csv"), encoding="utf-8-sig")
-    sens.to_csv(csv_path("priority_sensitivity.csv"), index=False, encoding="utf-8-sig")
 
     summary = f.groupby(["cluster_no", "cluster_nm"]).agg(
-        n_complex=("complex_id", "size"),
-        senior_weekday=("senior_weekday", "mean"),
-        senior_pct=("senior_pct", "mean"),
-        vertical_m=("vertical_m", "mean"),
-        transfer_sec=("transfer_sec", "mean"),
-        outage_h_per_elev=("outage_hours_per_elevator", "mean"),
-        priority_score=("priority_score", "mean"),
+        n_unit=("elevator_no", "size"),
+        n_ev=("kind", lambda s: int((s == "EV").sum())),
+        n_es=("kind", lambda s: int((s == "ES").sum())),
+        age_years=("age_years", "mean"),
+        inspect_issue_rate=("inspect_issue", "mean"),
+        n_outage=("n_outage", "mean"),
+        n_outage_days=("n_outage_days", "mean"),
     ).round(2).reset_index()
-    summary = summary.assign(run_id=run_id, outage_in_input=int(use_outage), run_note=run_note)
+    summary = summary.assign(run_id=run_id, run_note=run_note)
     summary.to_csv(csv_path("cluster_summary.csv"), index=False, encoding="utf-8-sig")
 
-    # 정보용 컬럼(점수에는 반영하지 않음): 엘리베이터 1대뿐인 역사(단일 장애점), 노선 수(환승 부담)
-    f["single_ev"] = (f.n_ev == 1).astype(int)
-    ranking = f.sort_values("priority_rank")[
-        ["priority_rank", "complex_nm", "cluster_nm", "priority_score", "senior_weekday", "senior_pct", "vertical_m",
-         "transfer_sec", "n_elevator", "outage_hours_per_elevator", "n_ev", "single_ev", "n_lines"]
-    ].assign(outage_in_score=int(use_outage), score_weights=weights_label(use_outage), run_id=run_id)
-    ranking.to_csv(csv_path("priority_ranking.csv"), index=False, encoding="utf-8-sig")
-
-    print(f"run_id={run_id}  역사 {len(f)}개  k={k}  실루엣={sil:.3f}  지표={[c for c in FEATURES if c not in dropped]}")
+    print(f"run_id={run_id}  기기 {len(f)}대  k={k}  실루엣={sil:.3f}  지표={[c for c in FEATURES if c not in dropped]}")
     print(diag.round(3).to_string(index=False))
     if best_any != k:
         print(f"!! 주의: 실루엣 최대는 k={best_any}({diag.silhouette.max():.3f}). 선정 규칙(k>={K_MIN_CHOICE})에 따라 k={k}")
     if sil < WEAK_SILHOUETTE:
-        print(f"!! 한계: 실루엣 {sil:.3f} < {WEAK_SILHOUETTE} → 군집 구조가 약하다. 유형은 경향 요약으로만 쓴다")
+        print(f"!! 한계: 실루엣 {sil:.3f} < {WEAK_SILHOUETTE} → 군집 구조가 약하다. 위험군은 경향 요약으로만 쓴다")
     print(f"입력 지표 상관(|r| > {HIGH_CORR}): {pairs or '없음'}")
     print(corr.round(2).to_string())
     print(summary.drop(columns="run_note").to_string(index=False))
-    print(f"민감도: 가중치 조합 {len(sens)}개, 상위 {TOP_N}위 Jaccard {sens[f'jaccard_top{TOP_N}'].min():.2f}"
-          f"~{sens[f'jaccard_top{TOP_N}'].max():.2f}, 겹침 {sens[f'top{TOP_N}_overlap'].min()}"
-          f"~{sens[f'top{TOP_N}_overlap'].max()}개")
-    top = ranking.head(TOP_N)
-    print(f"상위 {TOP_N}위 중 엘리베이터 1대 역사 {int(top.single_ev.sum())}곳, 환승역 {int((top.n_lines > 1).sum())}곳")
-    print(ranking.head(10)[["priority_rank", "complex_nm", "cluster_nm", "priority_score", "single_ev"]]
-          .to_string(index=False))
-    if not use_outage:
-        print("!! 이 회차의 우선 관리 점수는 비가동을 뺀 값이다(" + weights_label(use_outage) + ")")
 
 
 if __name__ == "__main__":

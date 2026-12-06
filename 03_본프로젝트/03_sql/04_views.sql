@@ -56,6 +56,50 @@ JOIN elevator e USING (elevator_no)
 JOIN v_station v USING (station_no)
 CROSS JOIN v_collect_period p;
 
+-- 12/7 기기 단위. 고장 1건 + 팀원 고장 정제 규칙(R1~R6) 표시(01_문서/고장정제_규칙.md, 05_코드/preprocess_outage.py와 같은 계산).
+--   원본 행은 지우지 않고 표시만 한다. 표시는 outage와 수집 기록(load_log)으로 계산할 수 있는 유도 값이라
+--   테이블에 저장하지 않고 뷰로 구한다(유도 속성, 04장 p.19). 지표마다 쓰는 행을 고른다:
+--     고장 횟수·고장 일수 = use_for_count = 1(수집 전부터 고장이던 건만 뺀다)
+--     시작 시간대·피해(Q2) = use_for_timing = 1(시작 시각을 아는 건)
+--     보수 시간 = dur_bound = '정확'만 값으로 쓰고, 나머지는 '하한'(실제가 더 김)·'상한'(실제가 더 짧음)·'불확실'
+--   기준값: 수집 공백 70분(4,200초) 초과, 동시 종료 40건 이상, 장기 168시간(7일) 이상.
+--   s = 고장 시작 시각의 수집 기록, n = 고장 종료 시각의 수집 기록. 직전·다음 수집 시각은 창 함수 LAG·LEAD로 구한다.
+--   CASE·창 함수는 [강의 범위 밖: 모델 일반 지식].
+CREATE OR REPLACE VIEW v_outage_flagged AS
+SELECT x.*,
+       x.f_pre_existing = 0                                         AS use_for_count,
+       x.start_known = 1                                            AS use_for_timing,
+       CASE WHEN x.longer = 0 AND x.shorter = 0 THEN '정확'
+            WHEN x.longer = 1 AND x.shorter = 0 THEN '하한'
+            WHEN x.longer = 0 AND x.shorter = 1 THEN '상한'
+            ELSE '불확실' END                                        AS dur_bound
+FROM (
+    SELECT f.*,
+           (f.ongoing = 1 OR f.start_known = 0)                    AS longer,
+           (f.f_batch_end = 1 OR f.f_end_gap = 1)                  AS shorter
+    FROM (
+        SELECT o.elevator_no, o.seq, e.kesa_no, e.kind, e.elevator_nm, v.station_no, v.station_nm, v.line_no,
+               v.complex_id, v.complex_nm, o.start_at, o.end_at, o.start_known,
+               o.end_at IS NULL                                                       AS ongoing,
+               ROUND(TIMESTAMPDIFF(SECOND, o.start_at, COALESCE(o.end_at, p.last_at)) / 3600, 2) AS dur_h,
+               o.start_at = p.first_at                                                AS f_pre_existing,
+               o.start_known = 0 AND o.start_at <> p.first_at                         AS f_start_gap,
+               COALESCE(n.gap_sec > 4200, 0)                                          AS f_end_gap,
+               o.end_at IS NOT NULL AND o.end_at IN (SELECT end_at FROM outage WHERE end_at IS NOT NULL
+                                                     GROUP BY end_at HAVING COUNT(*) >= 40) AS f_batch_end,
+               ROUND(TIMESTAMPDIFF(SECOND, o.start_at, COALESCE(o.end_at, p.last_at)) / 3600, 2) >= 168 AS f_long_term,
+               o.end_at IS NOT NULL AND COALESCE(s.next_at = o.end_at, 0)              AS f_single_obs
+        FROM outage o
+        JOIN elevator e USING (elevator_no)
+        JOIN v_station v USING (station_no)
+        CROSS JOIN v_collect_period p
+        LEFT JOIN (SELECT run_at, LEAD(run_at) OVER (ORDER BY run_at) AS next_at
+                   FROM load_log WHERE source = 'elevator_status' AND result = 'ok') s ON s.run_at = o.start_at
+        LEFT JOIN (SELECT run_at, TIMESTAMPDIFF(SECOND, LAG(run_at) OVER (ORDER BY run_at), run_at) AS gap_sec
+                   FROM load_log WHERE source = 'elevator_status' AND result = 'ok') n ON n.run_at = o.end_at
+    ) f
+) x;
+
 -- 역사별 비가동 통계(질문 2). n_outage·outage_hours와 _ev 지표는 시작 시각을 아는 구간(start_known = 1)만 센다.
 -- n_down_now는 현재 상태이므로 시작 시각과 관계없이 진행 중인 구간을 모두 센다.
 CREATE OR REPLACE VIEW v_complex_outage AS
@@ -158,7 +202,9 @@ HAVING COUNT(DISTINCT b.elevator_no) = n.n_ev;
 --     1 무장애 경로 단절: 수집 기간 중 역사의 EV가 모두 동시에 멈춘 적이 있음(v_ev_cut)
 --     2 단일 장애점: EV가 1대 이하(1대면 그 1대가 멈추는 순간 단절, 0대는 승강기 자료에 EV 기록이 없음)
 --     3 EV 비가동 발생   4 에스컬레이터(ES)만 비가동 발생   5 관측된 비가동 없음
---   정렬(우선 관리 순서, 03_queries.sql Q3-4): grade, ev_hours_per_ev DESC, senior_weekday DESC
+--   정렬(우선 관리 순서, 03_queries.sql Q3-4): grade, ev_count_per_ev DESC, ev_days_per_ev DESC, senior_weekday DESC
+--   (12/7 변경: 관측 비가동 시간은 원천이 복구를 하루 한 번꼴로 몰아 기록해 실제보다 길게 잡히므로
+--    (01_문서/고장데이터_일괄종료_분석.md) 정렬에서 빼고 참고 열로만 둔다. 횟수·일수는 v_outage_flagged의 use_for_count = 1)
 CREATE OR REPLACE VIEW v_priority AS
 SELECT c.complex_id, c.complex_nm,
        COALESCE(e.n_ev, 0)                                     AS n_ev,
@@ -171,6 +217,9 @@ SELECT c.complex_id, c.complex_nm,
        COALESCE(x.n_es_outage, 0)                              AS n_es_outage,
        COALESCE(x.es_hours_obs, 0)                             AS es_hours_obs,
        COALESCE(x.n_down_ev_now, 0)                            AS n_down_ev_now,
+       COALESCE(y.n_ev_count, 0)                               AS n_ev_count,
+       ROUND(COALESCE(y.n_ev_count, 0) / NULLIF(e.n_ev, 0), 2)  AS ev_count_per_ev,
+       ROUND(COALESCE(y.n_ev_days, 0) / NULLIF(e.n_ev, 0), 2)   AS ev_days_per_ev,
        d.senior_weekday,
        CASE WHEN k.n_cut > 0                     THEN 1
             WHEN COALESCE(e.n_ev, 0) <= 1        THEN 2
@@ -195,15 +244,23 @@ LEFT JOIN (SELECT complex_id,
        ON x.complex_id = c.complex_id
 LEFT JOIN (SELECT complex_id, COUNT(*) AS n_cut, SUM(hours) AS cut_hours FROM v_ev_cut GROUP BY complex_id) k
        ON k.complex_id = c.complex_id
+LEFT JOIN (SELECT complex_id, SUM(n) AS n_ev_count, SUM(n_days) AS n_ev_days   -- 승강기별 고장 일수를 더한다
+           FROM (SELECT complex_id, elevator_no, COUNT(*) AS n, COUNT(DISTINCT DATE(start_at)) AS n_days
+                 FROM v_outage_flagged WHERE kind = 'EV' AND use_for_count = 1
+                 GROUP BY complex_id, elevator_no) u
+           GROUP BY complex_id) y
+       ON y.complex_id = c.complex_id
 LEFT JOIN v_complex_demand d ON d.complex_id = c.complex_id;
 
--- 부록(참고 분석). 최신 군집 분석 결과 — 질문 3의 답이 아니라 역사 유형을 요약한 참고 자료다.
---   cluster_result.priority_rank·priority_score는 군집 회차의 가중합 점수이고, 질문 3의 우선 관리 순서는 v_priority를 쓴다. (군집 이름은 cluster_type에서 조인)
+-- 최신 군집 분석 결과(기기 단위 위험군, 12/7). 질문 3의 순서는 v_unit_priority의 SQL 지표 정렬이고,
+--   군집은 그 옆에 함께 보여 주는 참고 위험군이다. (군집 이름은 cluster_type에서 조인)
 CREATE OR REPLACE VIEW v_cluster_latest AS
-SELECT r.run_id, r.complex_id, c.complex_nm, r.cluster_no, t.cluster_nm, r.priority_rank, r.priority_score
+SELECT r.run_id, r.elevator_no, e.kesa_no, e.kind, e.elevator_nm, v.station_no, v.station_nm, v.complex_id, v.complex_nm,
+       r.cluster_no, t.cluster_nm
 FROM cluster_result r
 JOIN cluster_type t USING (run_id, cluster_no)
-JOIN station_complex c USING (complex_id)
+JOIN elevator e USING (elevator_no)
+JOIN v_station v USING (station_no)
 WHERE r.run_id = (SELECT MAX(run_id) FROM cluster_run);
 
 -- ───────────── ver2. 2026 고령 이용 추정 (2026 노인 승하차 실측 자료는 없다)
@@ -238,6 +295,7 @@ CROSS JOIN (SELECT AVG(share_65_approx) AS s65, AVG(share_60plus) AS s60, AVG(sh
 CREATE OR REPLACE VIEW v_senior_est_hour AS
 SELECT d.complex_id, d.ride_date, p.hour_slot, d.day_type,
        d.n_all                                                       AS day_all_2026,
+       ROUND(d.n_all * p.avg_all / t.day_avg_all, 1)                 AS est_all,         -- 시간대 전체 이용(ES 피해용)
        ROUND(d.n_all * p.avg_senior / t.day_avg_all, 1)              AS est_senior_raw,  -- 보정 전
        ROUND(d.n_all * p.avg_senior / t.day_avg_all
              * COALESCE(f.factor, (SELECT factor FROM v_aging_factor WHERE base_ym = (SELECT MAX(base_ym) FROM v_aging_factor))), 1) AS est_senior
@@ -258,3 +316,138 @@ SELECT complex_id, ride_date, day_type, MAX(day_all_2026) AS day_all_2026,
        ROUND(SUM(est_senior_raw), 0) AS est_senior_raw, ROUND(SUM(est_senior), 0) AS est_senior
 FROM v_senior_est_hour
 GROUP BY complex_id, ride_date, day_type;
+
+-- ───────────── 12/7 기기 단위 정비 우선순위 (Q1 무엇이 자주 멈추나 → Q2 멈추면 누가 피해 → Q3 어디부터 고치나)
+-- 결정: docs/intent/기기단위_구현범위_결정.md. 저장은 정규화된 테이블에, 분석은 이 뷰들로 펼쳐 본다(07장 p.105-106).
+
+-- Q1. 승강기 1대 1행: 공단 제원·업체·제조사 + 고장 횟수·고장 일수(v_outage_flagged의 use_for_count = 1).
+--   공단 번호를 못 찾은 승강기도 나오도록 외부 조인한다(07장 p.77-79). 연식은 공단 설치일부터 마지막 수집 시각까지의 만 연수.
+--   고장 일수 = 고장이 시작된 서로 다른 날짜 수. exact_dur_avg_h는 보수 시간을 믿을 수 있는 건('정확')만의 평균(참고).
+CREATE OR REPLACE VIEW v_unit_outage AS
+SELECT e.elevator_no, e.kesa_no, e.kind, e.elevator_nm, v.station_no, v.station_nm, v.line_no, v.complex_id, v.complex_nm,
+       sp.install_date, TIMESTAMPDIFF(YEAR, sp.install_date, p.last_at) AS age_years,
+       sp.last_inspect_date, sp.last_result, sp.maint_cd, mc.maint_nm, sp.maker_cd, mf.maker_nm,
+       COALESCE(f.n_outage, 0)        AS n_outage,
+       COALESCE(f.n_outage_days, 0)   AS n_outage_days,
+       COALESCE(f.n_outage_timing, 0) AS n_outage_timing,
+       COALESCE(f.n_long_term, 0)     AS n_long_term,
+       COALESCE(f.is_down_now, 0)     AS is_down_now,
+       f.exact_dur_avg_h
+FROM elevator e
+JOIN v_station v USING (station_no)
+CROSS JOIN v_collect_period p
+LEFT JOIN elevator_spec sp ON sp.kesa_no = e.kesa_no
+LEFT JOIN maint_company mc ON mc.maint_cd = sp.maint_cd
+LEFT JOIN manufacturer mf ON mf.maker_cd = sp.maker_cd
+LEFT JOIN (SELECT elevator_no,
+                  SUM(use_for_count)                                      AS n_outage,
+                  COUNT(DISTINCT IF(use_for_count = 1, DATE(start_at), NULL)) AS n_outage_days,
+                  SUM(use_for_timing)                                     AS n_outage_timing,
+                  SUM(f_long_term)                                        AS n_long_term,
+                  MAX(ongoing)                                            AS is_down_now,
+                  ROUND(AVG(IF(dur_bound = '정확', dur_h, NULL)), 2)      AS exact_dur_avg_h
+           FROM v_outage_flagged GROUP BY elevator_no) f
+       ON f.elevator_no = e.elevator_no;
+
+-- Q2. 승강기 1대 1행: 시작 시각을 아는 고장(use_for_timing = 1)마다 그 시각의 이용 규모를 더한다.
+--   엘리베이터 = 2026 고령 이용 추정, 에스컬레이터 = 2026 전체 이용 추정. 식은 v_senior_est_hour와 같다:
+--     그날 역사 총 이용(ridership_daily) × 2025 같은 역사·요일구분의 [그 시간대 평균 ÷ 하루 평균](ridership_profile) × 고령화 배율(고령만).
+--   그날 2026 이용 자료가 아직 공개되지 않았으면(공개가 약 3일 늦다) 같은 역사·요일구분의 2026 하루 평균 이용으로 대체하고
+--   n_fallback에 센다. v_senior_est_hour 전체(약 130만 행)를 펼치지 않도록 고장 시각만 골라 같은 식으로 계산한다.
+--   시각 → 시간대: 6~23시는 그대로, 1~5시는 5(06시 이전), 0시는 전날의 24(24시 이후).
+--   추정 방법 자체는 [강의 범위 밖: 모델 일반 지식](v_senior_est_hour 주석 참고).
+CREATE OR REPLACE VIEW v_unit_impact AS
+SELECT q.elevator_no, q.kind,
+       IF(q.kind = 'EV', '고령(2026 추정)', '전체(2026 추정)')           AS target,
+       COUNT(*)                                                        AS n_timing,
+       SUM(q.fallback)                                                 AS n_fallback,
+       ROUND(SUM(q.impact), 0)                                         AS impact_sum,
+       ROUND(AVG(q.impact), 1)                                         AS impact_avg
+FROM (
+    SELECT o.elevator_no, o.kind, (dd.n_all IS NULL) AS fallback,
+           COALESCE(dd.n_all, da.avg_n_all) / t.day_avg_all
+             * IF(o.kind = 'EV',
+                  p.avg_senior * COALESCE(f.factor, (SELECT factor FROM v_aging_factor
+                                                    WHERE base_ym = (SELECT MAX(base_ym) FROM v_aging_factor))),
+                  p.avg_all)                                           AS impact
+    FROM (SELECT g.elevator_no, g.kind, g.complex_id, g.ride_date, g.hour_slot,
+                 IF(DAYOFWEEK(g.ride_date) IN (1, 7), '주말', '평일') AS day_type
+          FROM (SELECT elevator_no, kind, complex_id,
+                       DATE(start_at - INTERVAL IF(HOUR(start_at) = 0, 1, 0) DAY)  AS ride_date,
+                       CASE WHEN HOUR(start_at) = 0 THEN 24 WHEN HOUR(start_at) < 6 THEN 5
+                            ELSE HOUR(start_at) END                                AS hour_slot
+                FROM v_outage_flagged WHERE use_for_timing = 1) g) o
+    JOIN ridership_profile p ON p.complex_id = o.complex_id AND p.day_type = o.day_type AND p.hour_slot = o.hour_slot
+    JOIN (SELECT complex_id, day_type, SUM(avg_all) AS day_avg_all
+          FROM ridership_profile GROUP BY complex_id, day_type HAVING SUM(avg_all) > 0) t
+      ON t.complex_id = o.complex_id AND t.day_type = o.day_type
+    LEFT JOIN (SELECT s.complex_id, r.ride_date, SUM(COALESCE(r.board_all, 0) + COALESCE(r.alight_all, 0)) AS n_all
+               FROM ridership_daily r JOIN station s USING (station_no)
+               GROUP BY s.complex_id, r.ride_date) dd
+      ON dd.complex_id = o.complex_id AND dd.ride_date = o.ride_date
+    LEFT JOIN (SELECT complex_id, day_type, AVG(n_all) AS avg_n_all
+               FROM (SELECT s.complex_id, r.ride_date, IF(DAYOFWEEK(r.ride_date) IN (1, 7), '주말', '평일') AS day_type,
+                            SUM(COALESCE(r.board_all, 0) + COALESCE(r.alight_all, 0)) AS n_all
+                     FROM ridership_daily r JOIN station s USING (station_no)
+                     GROUP BY s.complex_id, r.ride_date) x
+               GROUP BY complex_id, day_type) da
+      ON da.complex_id = o.complex_id AND da.day_type = o.day_type
+    LEFT JOIN v_aging_factor f ON f.base_ym = DATE_FORMAT(o.ride_date, '%Y%m')
+) q
+GROUP BY q.elevator_no, q.kind;
+
+-- 군집(위험군 분류) 입력: 공단 제원이 연결된 승강기 1대 1행(05_코드/analysis.py가 읽는다).
+--   inspect_issue = 최근 검사 판정이 조건부·조건후·보완후 합격 또는 불합격(지적 사항이 있었음).
+CREATE OR REPLACE VIEW v_elevator_features AS
+SELECT elevator_no, kesa_no, kind, complex_id, complex_nm, age_years,
+       last_result IN ('조건부합격', '조건후합격', '보완후합격', '불합격') AS inspect_issue,
+       n_outage, n_outage_days
+FROM v_unit_outage
+WHERE kesa_no IS NOT NULL AND age_years IS NOT NULL;
+
+-- Q3. 승강기 1대 1행 정비 우선순위: 고장(Q1) × 피해(Q2) × 대체 여유 + 최신 위험군(v_cluster_latest, 참고).
+--   대체 여유 n_alt: 엘리베이터 = 같은 역사의 다른 엘리베이터 대수, 에스컬레이터 = 설치현황(es_registry)에서 같은 역·
+--   같은 근접 출입구·같은 방향(상/하겸용은 어느 방향이든)의 다른 에스컬레이터 대수. 설치현황과 못 이은 ES는 NULL(모름).
+--   계단은 자료가 없어 세지 않는다. 출입구 '내부'는 층이 달라도 한 묶음으로 센 근사다.
+--   등급(CASE는 [강의 범위 밖: 모델 일반 지식]). 1등급은 무장애 경로(엘리베이터)가 끊기는 경우로 한정하고
+--   역사 단위 v_ev_cut과 같은 논리를 쓴다(12/7 사용자 결정). 에스컬레이터는 계단이 있어 대체 여유를 참고 열로만 둔다.
+--     1 엘리베이터: 무장애 경로 단절(v_ev_cut)이 일어난 역사의 EV, 또는 대체 EV 없음(n_alt = 0) + 고장 발생·지금 멈춤
+--     2 고장 3회 이상 또는 7일 이상 장기 보수   3 고장 1~2회
+--     4 고장 없음이나 대체 EV 없음·설치 20년 이상·검사 지적   5 그 외
+--   정렬(03_queries.sql Q3-1, db.UNIT_PRIORITY_ORDER): grade, n_outage DESC, n_outage_days DESC, impact_sum DESC
+--   보수 시간은 원천의 일괄 복구 기록 때문에 순위에 쓰지 않는다(01_문서/고장데이터_일괄종료_분석.md).
+CREATE OR REPLACE VIEW v_unit_priority AS
+SELECT z.*,
+       CASE WHEN z.kind = 'EV' AND (z.ev_cut = 1 OR (z.n_alt = 0 AND (z.n_outage > 0 OR z.is_down_now = 1))) THEN 1
+            WHEN z.n_outage >= 3 OR z.n_long_term > 0                                    THEN 2
+            WHEN z.n_outage >= 1                                                         THEN 3
+            WHEN (z.kind = 'EV' AND z.n_alt = 0) OR z.age_years >= 20 OR z.inspect_issue = 1 THEN 4
+            ELSE 5 END                                                                   AS grade,
+       CASE WHEN z.kind = 'EV' AND z.ev_cut = 1                                          THEN '무장애 경로 단절 역사의 EV'
+            WHEN z.kind = 'EV' AND z.n_alt = 0 AND (z.n_outage > 0 OR z.is_down_now = 1) THEN '대체 EV 없음 + 고장'
+            WHEN z.n_outage >= 3 OR z.n_long_term > 0                                    THEN '고장 다발·장기 보수'
+            WHEN z.n_outage >= 1                                                         THEN '고장 1~2회'
+            WHEN (z.kind = 'EV' AND z.n_alt = 0) OR z.age_years >= 20 OR z.inspect_issue = 1 THEN '고장 없음, 예방 점검 대상'
+            ELSE '해당 없음' END                                                          AS grade_nm
+FROM (
+    SELECT u.elevator_no, u.kesa_no, u.kind, u.elevator_nm, u.station_no, u.station_nm, u.complex_id, u.complex_nm,
+           u.maint_nm, u.maker_nm, u.install_date, u.age_years, u.last_result,
+           COALESCE(u.last_result IN ('조건부합격', '조건후합격', '보완후합격', '불합격'), 0) AS inspect_issue,
+           u.n_outage, u.n_outage_days, u.n_outage_timing, u.n_long_term, u.is_down_now,
+           i.target, COALESCE(i.n_fallback, 0) AS n_fallback, COALESCE(i.impact_sum, 0) AS impact_sum, i.impact_avg,
+           CASE WHEN u.kind = 'EV' THEN ev.n_ev - 1
+                WHEN r.serial_no IS NOT NULL THEN
+                     (SELECT COUNT(*) FROM es_registry r2
+                      WHERE r2.station_no = r.station_no AND r2.exit_no = r.exit_no AND r2.serial_no <> r.serial_no
+                        AND (r2.direction = r.direction OR '상/하겸용' IN (r.direction, r2.direction)))
+           END                                                                  AS n_alt,
+           (u.kind = 'EV' AND u.complex_id IN (SELECT complex_id FROM v_ev_cut))       AS ev_cut,
+           c.cluster_no, c.cluster_nm
+    FROM v_unit_outage u
+    LEFT JOIN v_unit_impact i ON i.elevator_no = u.elevator_no
+    LEFT JOIN es_registry r ON r.serial_no = u.kesa_no AND u.kind = 'ES'
+    LEFT JOIN (SELECT s.complex_id, COUNT(*) AS n_ev FROM elevator e JOIN station s USING (station_no)
+               WHERE e.kind = 'EV' GROUP BY s.complex_id) ev
+           ON ev.complex_id = u.complex_id
+    LEFT JOIN v_cluster_latest c ON c.elevator_no = u.elevator_no
+) z;

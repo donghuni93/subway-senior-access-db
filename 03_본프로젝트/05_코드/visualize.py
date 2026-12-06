@@ -3,8 +3,8 @@
 q1_hourly_senior_pct.png  시간대별 노인 비중(평일·주말)
 q1_top_complexes.png      평일 노인 이용 상위 15개 역사
 q2_outage_top.png         역사별 승강기 비가동 누적 시간 상위 15 (수집 기간)
-q3_cluster_map.png        역사 유형 지도(위경도 산점도, 크기 = 노인 이용)
-q3_cluster_profile.png    유형별 평균 지표(작은 그림 여러 개)
+q3_cluster_map.png        기기 위험군 지도(역별 집계, 크기 = 기기 수, 색 = 우세 위험군)
+q3_cluster_profile.png    위험군별 평균 지표(작은 그림 여러 개)
 
 사용: python 05_코드/visualize.py
 """
@@ -128,23 +128,22 @@ def q3_map() -> None:
     if df.empty:
         print("군집 결과 없음: 05_코드/analysis.py를 먼저 실행")
         return
+    # 역별로 기기 수를 세어, 크기 = 기기 수, 색 = 그 역에서 가장 많은 위험군(동수면 번호가 작은 군집)
+    cnt = df.groupby(["station_no", "cluster_no"]).size().rename("n").reset_index()
+    dom = cnt.sort_values(["station_no", "n", "cluster_no"], ascending=[True, False, True]).drop_duplicates("station_no")
+    st = df.groupby("station_no").agg(lat=("lat", "first"), lng=("lng", "first"), n_unit=("elevator_no", "size"))
+    st = st.join(dom.set_index("station_no").cluster_no)
+    names = df.drop_duplicates("cluster_no").set_index("cluster_no").cluster_nm
     fig, ax = plt.subplots(figsize=(8.5, 7.5))
-    for no, g in df.groupby("cluster_no"):
-        size = 12 + 160 * np.sqrt(g.senior_weekday.astype(float) / df.senior_weekday.astype(float).max())
+    for no, g in st.groupby("cluster_no"):
+        size = 12 + 160 * np.sqrt(g.n_unit / st.n_unit.max())
         ax.scatter(g.lng.astype(float), g.lat.astype(float), s=size, color=SERIES[int(no) - 1], alpha=0.85,
-                   edgecolor=SURFACE, linewidth=1.2, label=f"유형 {no}: {g.cluster_nm.iloc[0]} ({len(g)}곳)")
-    # 도심에 몰린 라벨이 겹치지 않도록 순위에 따라 좌우·상하로 번갈아 둔다
-    offsets = [(6, 6), (-6, -12), (6, -12), (-6, 6)]
-    for i, r in enumerate(df.nsmallest(10, "priority_rank").itertuples()):
-        dx, dy = offsets[i % 4]
-        ax.annotate(f"{int(r.priority_rank)}. {r.complex_nm}", (float(r.lng), float(r.lat)), xytext=(dx, dy),
-                    textcoords="offset points", fontsize=8.5, color=INK, ha="left" if dx > 0 else "right",
-                    bbox={"boxstyle": "round,pad=0.15", "fc": SURFACE, "ec": "none", "alpha": 0.8})
+                   edgecolor=SURFACE, linewidth=1.2, label=f"위험군 {no}: {names[no]} (역 {len(g)}곳)")
     ax.set_aspect(1 / np.cos(np.radians(37.55)))
     ax.set_xlabel("경도")
     ax.set_ylabel("위도")
     ax.legend(frameon=False, loc="lower left", fontsize=9)
-    ax.set_title("역사 유형 지도 (원 크기 = 평일 노인 이용, 숫자 = 우선 관리 순위 상위 10)")
+    ax.set_title("기기 위험군 지도 (원 크기 = 역의 승강기·에스컬레이터 수, 색 = 역에서 가장 많은 위험군)")
     save(fig, "q3_cluster_map.png")
 
 
@@ -153,23 +152,25 @@ def q3_profile() -> None:
     if df.empty:
         return
     metrics = [
-        ("senior_weekday", "평일 노인 이용(명/일)"),
-        ("senior_pct", "노인 비중(%)"),
-        ("vertical_m", "수직 이동 거리(m)"),
-        ("max_transfer_sec", "최대 환승 시간(초)"),
+        ("age_years", "연식(년)"),
+        ("inspect_issue", "검사 지적 비율(%)"),
+        ("n_outage", "고장 횟수(건/대)"),
+        ("n_outage_days", "고장 일수(일/대)"),
     ]
-    g = df.astype({m: float for m, _ in metrics}).fillna({"max_transfer_sec": 0}).groupby(
+    g = df.astype({m: float for m, _ in metrics}).assign(inspect_issue=lambda d: d.inspect_issue * 100).groupby(
         ["cluster_no", "cluster_nm"])[[m for m, _ in metrics]].mean().reset_index()
+    n = df.groupby("cluster_no").size()
     fig, axes = plt.subplots(1, len(metrics), figsize=(13, 3.6))
     for ax, (m, label) in zip(axes, metrics):
         colors = [SERIES[int(c) - 1] for c in g.cluster_no]
-        ax.bar([f"유형 {c}" for c in g.cluster_no], g[m], color=colors, width=0.6)
+        ax.bar([f"위험군 {c}" for c in g.cluster_no], g[m], color=colors, width=0.6)
         for x, v in enumerate(g[m]):
             ax.text(x, v, f"{v:,.0f}" if v >= 100 else f"{v:.1f}", ha="center", va="bottom", fontsize=8.5, color=INK2)
         ax.set_title(label, fontsize=10.5)
         ax.grid(axis="x", visible=False)
-    fig.suptitle("유형별 평균 지표   " + "   ".join(f"유형 {r.cluster_no}: {r.cluster_nm}" for r in g.itertuples()),
-                 x=0.01, ha="left", fontsize=11, color=INK)
+    fig.suptitle("위험군별 평균 지표   " + "   ".join(
+        f"위험군 {r.cluster_no}: {r.cluster_nm} ({n[r.cluster_no]}대)" for r in g.itertuples()),
+        x=0.01, ha="left", fontsize=11, color=INK)
     fig.tight_layout()
     save(fig, "q3_cluster_profile.png")
 

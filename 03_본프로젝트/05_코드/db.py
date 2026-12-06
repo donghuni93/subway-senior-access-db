@@ -261,7 +261,7 @@ def elevator_history(complex_id: int) -> pd.DataFrame:
     )
 
 
-PRIORITY_ORDER = "grade, ev_hours_per_ev DESC, senior_weekday DESC, complex_id"
+PRIORITY_ORDER = "grade, ev_count_per_ev DESC, ev_days_per_ev DESC, senior_weekday DESC, complex_id"
 
 
 def priority() -> pd.DataFrame:
@@ -285,12 +285,46 @@ def features() -> pd.DataFrame:
     return query("SELECT * FROM v_complex_features ORDER BY complex_id")
 
 
-def cluster_latest() -> pd.DataFrame:
+def unit_outage() -> pd.DataFrame:
+    """질문 1: 승강기 1대당 제원·업체·제조사·고장 횟수·고장 일수(뷰 v_unit_outage)."""
+    return query("SELECT * FROM v_unit_outage ORDER BY n_outage DESC, n_outage_days DESC, elevator_no")
+
+
+UNIT_PRIORITY_ORDER = "grade, n_outage DESC, n_outage_days DESC, impact_sum DESC, elevator_no"
+
+
+def unit_priority() -> pd.DataFrame:
+    """질문 3: 승강기 1대당 정비 우선 등급(뷰 v_unit_priority). 순서는 03_queries.sql Q3와 같다.
+
+    priority_rank는 정렬 순서의 번호를 화면 표시용으로 붙인 것이고 DB에 저장하지 않는다.
+    """
+    df = query(f"SELECT * FROM v_unit_priority ORDER BY {UNIT_PRIORITY_ORDER}")
+    return df.assign(priority_rank=range(1, len(df) + 1))
+
+
+def maint_by_age() -> pd.DataFrame:
+    """질문 1: 유지관리업체 × 설치 연식(10년 단위)별 기기 수·고장 횟수(공단 제원이 있는 기기만)."""
     return query(
-        "SELECT r.complex_id, r.complex_nm, r.cluster_no, r.cluster_nm, r.priority_rank, r.priority_score, "
-        "f.senior_weekday, f.senior_pct, f.vertical_m, f.max_transfer_sec, f.n_elevator, f.n_ev, "
-        "f.outage_hours, f.n_down_now, f.lat, f.lng "
-        "FROM v_cluster_latest r JOIN v_complex_features f USING (complex_id) ORDER BY r.priority_rank"
+        "SELECT maint_nm, FLOOR(age_years / 10) * 10 AS age_band, COUNT(*) AS n_unit, "
+        "SUM(n_outage) AS n_outage, ROUND(SUM(n_outage) / COUNT(*), 2) AS outage_per_unit "
+        "FROM v_unit_outage WHERE maint_nm IS NOT NULL AND age_years IS NOT NULL "
+        "GROUP BY maint_nm, FLOOR(age_years / 10) * 10 ORDER BY maint_nm, age_band"
+    )
+
+
+def unit_features() -> pd.DataFrame:
+    """군집 입력: 승강기 1대당 연식·검사 지적·고장 횟수·고장 일수(뷰 v_elevator_features)."""
+    return query("SELECT * FROM v_elevator_features ORDER BY elevator_no")
+
+
+def cluster_latest() -> pd.DataFrame:
+    """최신 군집 회차의 승강기별 군집(뷰 v_cluster_latest)과 입력 지표, 역 좌표."""
+    return query(
+        "SELECT c.run_id, c.elevator_no, c.kesa_no, c.kind, c.elevator_nm, c.station_no, c.station_nm, "
+        "c.complex_id, c.complex_nm, c.cluster_no, c.cluster_nm, "
+        "f.age_years, f.inspect_issue, f.n_outage, f.n_outage_days, s.lat, s.lng "
+        "FROM v_cluster_latest c JOIN v_elevator_features f USING (elevator_no) "
+        "JOIN station s ON s.station_no = c.station_no ORDER BY c.cluster_no, c.elevator_no"
     )
 
 

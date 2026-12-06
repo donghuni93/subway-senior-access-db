@@ -28,7 +28,7 @@ import itertools
 import json
 
 import pandas as pd
-from data_paths import CLEAN, SNAP
+from data_paths import CLEAN, snapshot_files
 from preprocess import GAP_MINUTES  # 수집 공백 기준(70분). preprocess.py·v_collect_gap과 같은 값
 
 BATCH_END_MIN = 40        # 한 시각에 이 건수 이상이 동시에 끝나면 '대량 종료'(R2·R3)
@@ -42,7 +42,7 @@ COLUMNS = ["station_no", "elevator_nm", "seq", "status", "start_at", "end_at", "
 def snapshot_times() -> pd.Series:
     """elevator_status 원본 파일의 수집 시각(초 단위 내림, 시간대 정보 제거)을 중복 없이 정렬해 돌려준다."""
     times = set()
-    for p in sorted((SNAP / "elevator_status").glob("*.json.gz")):
+    for p in snapshot_files("elevator_status"):
         with gzip.open(p, "rt", encoding="utf-8") as f:
             times.add(pd.Timestamp(json.load(f)["collected_at"]).tz_localize(None).floor("s"))
     return pd.Series(sorted(times))

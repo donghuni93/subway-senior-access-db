@@ -23,6 +23,7 @@ KIND = {"EV": "엘리베이터", "ES": "에스컬레이터"}
 STATUS_ICON = {"사용가능": "✅ 사용가능", "보수중": "⛔ 보수중"}
 SLOT_ORDER = [db.slot_label(s) for s in range(5, 25)]
 MOVES = "승차+하차 합계(이동 횟수)이며 사람 수가 아니다"
+TOP_EV, TOP_ES = 10, 20  # 기종별 최우선 목록 크기(03_queries.sql Q3-1a·Q3-1b와 같다)
 
 # ───────────────────────── 캐시된 조회(같은 인자는 TTL 동안 DB에 다시 묻지 않음)
 stations = st.cache_data(ttl=TTL)(db.stations)
@@ -33,7 +34,8 @@ down_now = st.cache_data(ttl=TTL)(db.down_now)
 period = st.cache_data(ttl=TTL)(db.collect_period)
 cluster = st.cache_data(ttl=TTL)(db.cluster_latest)
 cluster_run = st.cache_data(ttl=TTL)(db.cluster_run_latest)
-priority = st.cache_data(ttl=TTL)(db.priority)
+unit_priority = st.cache_data(ttl=TTL)(db.unit_priority)
+maint_by_age = st.cache_data(ttl=TTL)(db.maint_by_age)
 ev_cut = st.cache_data(ttl=TTL)(db.ev_cut)
 complex_outage = st.cache_data(ttl=TTL)(db.complex_outage)
 outage_summary = st.cache_data(ttl=TTL)(db.outage_summary)
@@ -252,7 +254,7 @@ def page_rider() -> None:
 
 # ───────────────────────── 화면 2: 역 관리자
 def page_manager() -> None:
-    st.subheader("비가동 승강기 영향과 우선 관리 역사")
+    st.subheader("비가동 승강기 영향과 우선 정비 기기")
     t = theme.tokens()
     now = datetime.now()
     c1, c2 = st.columns(2)
@@ -394,19 +396,18 @@ def page_manager() -> None:
                        "공백(PC 꺼짐 등) 동안의 변화를 관측하지 못해 시각이 부정확할 수 있습니다.")
             csv_button(h_show, f"승강기_비가동_이력_{names[cid]}", "dl_history")
 
-    # ⑥ 질문 3: 접근성이 끊기기 쉬운 역사와 우선 관리 순서(뷰 v_ev_cut·v_priority, SQL만으로 계산)
-    st.markdown("#### ⑥ 계단 없는 경로가 끊기기 쉬운 역사와 우선 관리 순서")
-    pr = priority()
+    # ⑥ 질문 3: 기기 1대 단위 정비 우선순위(뷰 v_unit_priority·v_ev_cut, SQL만으로 계산)
+    st.markdown("#### ⑥ 기기 정비 우선순위 — 승강기 1대 단위")
+    up = unit_priority()
     cut = ev_cut()
-    if pr.empty:
-        st.info("역사 정보가 없습니다.")
+    if up.empty:
+        st.info("기기 정보가 없습니다.")
     else:
-        g = pr.groupby(["grade", "grade_nm"], sort=True).size()
         metric_row([
-            ("무장애 경로 단절", f"{len(cut)}건", f"엘리베이터가 모두 동시에 멈춘 역사 {cut.complex_id.nunique()}곳"),
-            ("단일 장애점", f"{int((pr.n_ev <= 1).sum())}곳", "엘리베이터 1대 이하(0대는 자료에 기록 없음)"),
-            ("엘리베이터 비가동 역사", f"{int((pr.n_ev_outage > 0).sum())}곳", None),
-            ("지금 엘리베이터가 멈춘 역사", f"{int((pr.n_down_ev_now > 0).sum())}곳", None),
+            ("1등급 기기", f"{int((up.grade == 1).sum())}대", "엘리베이터 경로 단절 역사 소속, 또는 대체 엘리베이터 없이 고장·정지"),
+            ("지금 비가동", f"{int((up.is_down_now == 1).sum())}대", None),
+            ("고장 3회 이상 또는 장기", f"{int((up.grade <= 2).sum())}대", "2등급 이상(1등급 포함)"),
+            ("대체 엘리베이터 없음", f"{int(((up.kind == 'EV') & (up.n_alt == 0)).sum())}대", "엘리베이터 중 같은 역사에 다른 엘리베이터가 없는 기기"),
         ])
         if not cut.empty:
             st.markdown("**무장애 경로 단절 구간** — 역사의 엘리베이터가 모두 동시에 비가동")
@@ -415,84 +416,105 @@ def page_manager() -> None:
                 "단절 종료": [("진행 중" if o else fmt_ts(e)) for o, e in zip(cut.ongoing, cut.cut_end, strict=True)],
                 "지속(시간)": cut.hours, "시작 시각": cut.cut_start_known.map(start_label),
             }), hide_index=True, width="stretch")
-        top = pr.head(20)
-        top_show = pd.DataFrame({
-            "순서": top.priority_rank, "역사": top.complex_nm, "등급": top.grade.astype(int).astype(str) + ". " + top.grade_nm,
-            "엘리베이터(대)": top.n_ev, "단절(건)": top.n_cut, "엘리베이터 비가동(건)": top.n_ev_outage,
-            "엘리베이터 1대당 비가동(시간)": top.ev_hours_per_ev, "지금 멈춘 엘리베이터(대)": top.n_down_ev_now,
-            "평일 노인 이동(회/일)": top.senior_weekday.astype(float).round(),
+        st.markdown("**기종별 최우선 정비 목록** — 엘리베이터와 에스컬레이터는 피해 기준이 달라 따로 순위를 매깁니다")
+        c_ev, c_es = st.columns(2)
+        for col, kind, n, who in ((c_ev, "EV", TOP_EV, "고령 추정"), (c_es, "ES", TOP_ES, "전체")):
+            top = up[up.kind == kind].head(n)  # up은 이미 UNIT_PRIORITY_ORDER로 정렬되어 있다
+            col.markdown(f"{KIND[kind]} 상위 {len(top)}대")
+            col.dataframe(pd.DataFrame({
+                "순서": range(1, len(top) + 1),
+                "등급": top.grade.astype(int).astype(str) + ". " + top.grade_nm,
+                "역사": top.complex_nm, "승강기": top.elevator_nm, "고장(건)": top.n_outage,
+                "고장 일수": top.n_outage_days, f"영향 합계({who} 이동)": top.impact_sum.astype(float).round(),
+            }), hide_index=True, width="stretch")
+        st.markdown("**전체 목록에서 찾기**")
+        f1, f2, f3 = st.columns(3)
+        kind_sel = f1.selectbox("종류", ["전체", *KIND.values()], key="up_kind")
+        grade_opts = sorted(up.grade.astype(int).unique())
+        grade_names = {int(g): f"{int(g)}. {n}" for g, n in zip(up.grade, up.grade_nm, strict=True)}
+        grade_sel = f2.multiselect("등급", grade_opts, default=grade_opts, format_func=grade_names.get, key="up_grade")
+        cplx = up.drop_duplicates("complex_id").sort_values("complex_nm")
+        cplx_names = dict(zip(cplx.complex_id.astype(int), cplx.complex_nm, strict=True))
+        cplx_sel = f3.selectbox("역사", [None, *cplx_names], format_func=lambda i: "전체" if i is None else cplx_names[i],
+                                key="up_complex")
+        view = up[up.grade.isin(grade_sel)]
+        if kind_sel != "전체":
+            view = view[view.kind == {v: k for k, v in KIND.items()}[kind_sel]]
+        if cplx_sel is not None:
+            view = view[view.complex_id == cplx_sel]
+        shown = view.head(100)
+        show = pd.DataFrame({
+            "순서": shown.priority_rank, "등급": shown.grade.astype(int).astype(str) + ". " + shown.grade_nm,
+            "역사": shown.complex_nm, "종류": shown.kind.map(KIND), "승강기": shown.elevator_nm,
+            "유지관리업체": shown.maint_nm, "설치 후(년)": shown.age_years, "검사 지적": shown.inspect_issue.map({1: "있음", 0: "없음"}),
+            "고장(건)": shown.n_outage, "고장 일수": shown.n_outage_days, "장기 고장(건)": shown.n_long_term,
+            "지금 비가동": shown.is_down_now.map({1: "예", 0: "아니오"}), "대체 엘리베이터(대)": shown.n_alt,
+            "영향 합계(이동)": shown.impact_sum.astype(float).round(),
         })
-        st.markdown("**우선 관리 역사 상위 20**")
-        st.dataframe(top_show, hide_index=True, width="stretch")
-        st.caption("순서 규칙(가중치 점수 없음): ① 등급(1 무장애 경로 단절 발생 → 2 단일 장애점 → 3 엘리베이터 비가동 발생 → "
-                   "4 에스컬레이터만 비가동 → 5 관측된 비가동 없음) → ② 엘리베이터 1대당 관측 비가동 시간이 긴 순 → "
-                   f"③ 평일 노인 이동이 많은 순. 관측 비가동은 시작 시각을 모르는 장기 보수도 수집 기간 안의 시간만큼 포함합니다. "
-                   f"평일 노인 이동은 {MOVES}.")
-        csv_button(top_show, "우선_관리_역사_상위20", "dl_priority")
-        st.dataframe(pd.DataFrame({"등급": [f"{int(k[0])}. {k[1]}" for k in g.index], "역사(곳)": g.values}),
-                     hide_index=True)
+        st.markdown(f"**우선 정비 기기** — 조건에 맞는 {len(view):,}대 중 상위 {len(shown)}대")
+        st.dataframe(show, hide_index=True, width="stretch")
+        st.caption("등급 규칙(가중치 점수 없음): 1 = 엘리베이터 경로 단절이 난 역사의 엘리베이터, 또는 대체 엘리베이터가 없는 "
+                   "엘리베이터가 고장 났거나 지금 멈춤(에스컬레이터는 1등급 없음) → 2 = 고장 3회 이상 또는 장기(168시간 이상) "
+                   "→ 3 = 고장 1회 이상 → 4 = 대체 없는 엘리베이터·설치 20년 이상·검사 지적 → 5 = 그 외. "
+                   "같은 등급 안에서는 고장 건수, 고장 일수, 영향 합계가 큰 순입니다. 고장은 정제 규칙으로 걸러낸 건수입니다. "
+                   "영향 합계는 고장 시간대의 이동을 더한 상대 비교용 추정치입니다(엘리베이터는 고령 추정 이동, 에스컬레이터는 전체 이동). "
+                   f"이동은 {MOVES}.")
+        csv_button(show, "기기_정비_우선순위", "dl_unit_priority")
 
-    # ⑦ 부록: 군집 참고 분석(질문 3의 답이 아니라 역사 유형 요약)
-    with st.expander("⑦ 부록 — 역사 유형 군집(참고 분석)"):
-        cluster_appendix(t)
+    # ⑦ 업체 × 설치연도
+    st.markdown("#### ⑦ 업체 × 설치연도 현황")
+    mb = maint_by_age()
+    if mb.empty:
+        st.info("공단 제원(유지관리업체·설치일)이 있는 기기가 없습니다.")
+    else:
+        mb = mb.assign(연식=mb.age_band.astype(int).astype(str) + "년대", outage_per_unit=mb.outage_per_unit.astype(float))
+        order = sorted(mb.연식.unique(), key=lambda s: int(s[:-2]))
+        base = alt.Chart(mb).encode(
+            x=alt.X("연식:O", sort=order, axis=theme.axis("설치 후 경과(10년 단위)", labelAngle=0)),
+            y=alt.Y("maint_nm:N", axis=theme.axis(None, labelOverlap=False)),
+        )
+        heat = base.mark_rect().encode(
+            color=alt.Color("outage_per_unit:Q", scale=alt.Scale(scheme="oranges"),
+                            legend=alt.Legend(title="기기 1대당 고장(건)", orient="top")),
+            tooltip=[alt.Tooltip("maint_nm", title="업체"), alt.Tooltip("연식", title="경과"),
+                     alt.Tooltip("n_unit", title="기기(대)"), alt.Tooltip("n_outage", title="고장(건)"),
+                     alt.Tooltip("outage_per_unit", title="1대당 고장(건)")],
+        )
+        label = base.mark_text(fontSize=12).encode(
+            text=alt.Text("n_unit:Q", format=","), color=alt.value(t["text"]))
+        st.altair_chart((heat + label).properties(height=28 * mb.maint_nm.nunique() + 60), width="stretch")
+        st.caption("색은 기기 1대당 고장 건수, 칸의 숫자는 기기 수(대)입니다. 기기 수가 적은 칸은 우연의 영향이 커서 "
+                   "업체의 우열을 가리는 근거로 쓰지 않습니다. 공단 제원이 연결된 기기만 셉니다.")
+        with st.expander("표로 보기"):
+            tbl = mb.rename(columns={"maint_nm": "유지관리업체", "n_unit": "기기(대)", "n_outage": "고장(건)",
+                                     "outage_per_unit": "1대당 고장(건)"}).drop(columns="age_band")
+            st.dataframe(tbl[["유지관리업체", "연식", "기기(대)", "고장(건)", "1대당 고장(건)"]],
+                         hide_index=True, width="stretch")
+
+    # ⑧ 기기 위험군(군집, 참고)
+    st.markdown("#### ⑧ 기기 위험군 — 군집 분석(참고)")
+    cluster_summary()
 
 
-def cluster_appendix(t: dict) -> None:
-    """군집 회차 결과(참고). cluster_result.priority_score는 군집 회차의 가중합 점수로, ⑥의 우선 관리 순서와 다르다."""
+def cluster_summary() -> None:
+    """최신 군집 회차의 기기별 위험군을 군집별로 요약한다. 우선 정비 순서는 ⑥의 SQL 규칙을 쓴다."""
     cr = cluster()
     run = cluster_run()
     if cr.empty or run is None:
-        st.info("군집 결과가 없습니다. `python 05_코드/analysis.py`를 실행하세요.")
+        st.info("군집 결과가 아직 없습니다. `python 05_코드/analysis.py`를 실행하세요.")
         return
     st.caption(f"분석 회차 {run['run_id']} · {fmt_ts(run['run_at'])} · k={run['k']} · 실루엣 {float(run['silhouette']):.3f} · "
-               f"입력 지표: {run['features']}. 군집 구조가 약해 확정 분류가 아닌 경향 요약으로만 봅니다. "
-               "우선 관리 순서는 위 ⑥(SQL 규칙)을 씁니다.")
-    groups = cr.drop_duplicates("cluster_no").sort_values("cluster_no")
-    domain = [f"유형 {r.cluster_no}: {r.cluster_nm}" for r in groups.itertuples()]
-    colors = dict(zip(domain, t["series"][: len(domain)], strict=True))
-    cr = cr.assign(유형=[f"유형 {r.cluster_no}: {r.cluster_nm}" for r in cr.itertuples()])
-    counts = cr.유형.value_counts()
-    st.markdown(theme.legend_html([(f"{d} ({counts.get(d, 0)}곳)", colors[d]) for d in domain], t["text_muted"]),
-                unsafe_allow_html=True)
-    cluster_map(cr.dropna(subset=["lat", "lng"]), colors, t["text_muted"])
-    if len(domain) > 3:
-        st.caption("유형이 4개 이상이면 일부 색이 비슷해 보일 수 있습니다. 툴팁과 아래 표의 '유형' 열로 확인하세요.")
-    summary = cr.groupby("유형").agg(역사수=("complex_id", "size"), 평일노인=("senior_weekday", "mean"),
-                                     노인비중=("senior_pct", "mean"), 수직이동=("vertical_m", "mean"),
-                                     환승초=("max_transfer_sec", "mean")).round(1).reset_index()
-    st.markdown("**유형별 평균**")
-    st.dataframe(summary.rename(columns={"역사수": "역사(곳)", "평일노인": "평일 노인 이동(회/일)", "노인비중": "노인 비중(%)",
-                                         "수직이동": "수직 이동(m)", "환승초": "최대 환승(초)"}),
-                 hide_index=True, width="stretch")
-    st.caption(f"평일 노인 이동은 {MOVES}.")
-
-
-def cluster_map(df: pd.DataFrame, colors: dict[str, str], stroke: str) -> None:
-    """역사 위치 지도: 점 색 = 유형, 크기 = 평일 노인 이동. pydeck이 없으면 st.map으로 대신한다.
-    배경 대비가 낮은 범주 색도 경계가 보이도록 점 테두리는 stroke(text_muted 토큰)로 그린다."""
-    if df.empty:
-        st.info("위치 정보가 있는 역사가 없습니다.")
-        return
-    senior = df.senior_weekday.astype(float).fillna(0)
-    peak = float(senior.max()) or 1.0
-    m = df.assign(radius=150 + 650 * (senior / peak) ** 0.5, color=df.유형.map(colors),
-                  label=df.유형, senior_txt=senior.map(lambda v: f"{v:,.0f}"))
-    try:
-        import pydeck as pdk
-    except ImportError:
-        st.map(m, latitude="lat", longitude="lng", color="color", size="radius", height=440)
-        return
-    m["rgba"] = m.color.map(lambda h: [int(h[i: i + 2], 16) for i in (1, 3, 5)] + [220])
-    layer = pdk.Layer("ScatterplotLayer", data=m[["lat", "lng", "radius", "rgba", "complex_nm", "label",
-                                                  "senior_txt"]],
-                      get_position="[lng, lat]", get_radius="radius", get_fill_color="rgba",
-                      stroked=True, get_line_color=[int(stroke[i: i + 2], 16) for i in (1, 3, 5)],
-                      line_width_min_pixels=1,
-                      radius_min_pixels=3, pickable=True)
-    view = pdk.ViewState(latitude=float(m.lat.mean()), longitude=float(m.lng.mean()), zoom=10)
-    tip = {"text": "{complex_nm}\n{label}\n평일 노인 이동 {senior_txt}회/일"}
-    st.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, tooltip=tip, map_style=None), height=440)
-    st.caption("점 크기는 평일 하루 노인 이동(승차+하차), 색은 유형입니다. 점에 마우스를 올리면 역사 이름과 유형이 보입니다.")
+               f"입력 지표: {run['features']}. 군집 구조가 약하면 확정 분류가 아닌 경향 요약으로만 봅니다. "
+               "우선 정비 순서는 위 ⑥(SQL 규칙)을 씁니다.")
+    summary = cr.groupby(["cluster_no", "cluster_nm"]).agg(
+        기기수=("elevator_no", "size"), 설치후=("age_years", "mean"), 검사지적=("inspect_issue", "mean"),
+        고장건=("n_outage", "mean"), 고장일수=("n_outage_days", "mean")).reset_index()
+    summary["위험군"] = "위험군 " + summary.cluster_no.astype(str) + ": " + summary.cluster_nm
+    summary["검사지적"] = summary.검사지적 * 100
+    st.markdown("**위험군별 크기와 평균 지표**")
+    st.dataframe(summary[["위험군", "기기수", "설치후", "검사지적", "고장건", "고장일수"]].round(1).rename(columns={
+        "기기수": "기기(대)", "설치후": "설치 후(년)", "검사지적": "검사 지적 비율(%)",
+        "고장건": "고장(건)", "고장일수": "고장 일수"}), hide_index=True, width="stretch")
 
 
 # ───────────────────────── 화면 3: 데이터·수집 현황

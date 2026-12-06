@@ -3,6 +3,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "05_코드"))
+import pandas as pd
+import preprocess as pp
 from preprocess import AVAILABLE, complex_key, line_from_code, norm_name, outage_intervals, station_key, to_seconds
 
 DOWN = "보수중"
@@ -102,3 +104,64 @@ def test_line_from_code():
 def test_to_seconds():
     assert to_seconds("2:13") == 133
     assert to_seconds("") is None
+
+
+# ---------------------------------------------------------------- 12/7 이름 통합(R1), 수집 기록의 파일 없는 시각
+def snap(h, rows):
+    return {"collected_at": f"2026-11-17T{h:02d}:00:01+09:00", "rows": rows}
+
+
+def status_row(name, use):
+    return {"STN_CD": "0150", "STN_NM": "서울역", "ELVTR_NM": name, "USE_YN": use, "ELVTR_SE": "ES",
+            "INSTL_PSTN": "", "OPR_SEC": ""}
+
+
+def test_load_rename_follows_chain(tmp_path):
+    p = tmp_path / "rename.csv"
+    pd.DataFrame([{"station_no": 150, "old_nm": "A", "new_nm": "B", "serial_no": "1"},
+                  {"station_no": 150, "old_nm": "B", "new_nm": "C", "serial_no": "1"}]).to_csv(p, index=False)
+    assert pp.load_rename(p) == {(150, "A"): "C", (150, "B"): "C"}
+    assert pp.load_rename(tmp_path / "없음.csv") == {}
+
+
+def test_renamed_elevator_merges_and_outage_closes_under_new_name(monkeypatch):
+    docs = [snap(1, [status_row("ES 2호기", AVAILABLE)]), snap(2, [status_row("ES 2호기", DOWN)]),
+            snap(3, [status_row("ES 내부 2호기", DOWN)]), snap(4, [status_row("ES 내부 2호기", AVAILABLE)])]
+    monkeypatch.setattr(pp, "load_snapshots", lambda source: docs if source == "elevator_status" else [])
+    rename = {(150, "ES 2호기"): "ES 내부 2호기"}
+    ev = pp.build_elevator({"0150": 150}, rename)
+    assert list(ev.elevator_nm) == ["ES 내부 2호기"]  # 두 이름이 한 행으로
+    out = pp.build_outage(ev, {"0150": 150}, rename)
+    assert len(out) == 1 and out.start_at[0] == datetime(2026, 11, 17, 2, 0, 1)
+    assert out.end_at[0] == datetime(2026, 11, 17, 4, 0, 1) and out.start_known[0] == 1
+    # 통합하지 않으면 옛 이름의 고장이 닫히지 않는다
+    raw = pp.build_outage(pp.build_elevator({"0150": 150}), {"0150": 150})
+    assert raw.end_at.isna().sum() == 1
+
+
+def test_snapshot_log_marks_ok_rows_without_file_as_skip(monkeypatch, tmp_path):
+    pd.DataFrame([
+        {"source": "elevator_status", "collected_at": "2026-11-17T01:00:01+09:00", "row_count": 3,
+         "result": "ok", "message": "20261117_0100.json.gz"},
+        {"source": "elevator_status", "collected_at": "2026-11-17T02:00:01+09:00", "row_count": 3,
+         "result": "ok", "message": "20261117_0200.json.gz"},
+        {"source": "elevator_status", "collected_at": "2026-11-17T03:00:01+09:00", "row_count": 0,
+         "result": "error", "message": "timeout"},
+    ]).to_csv(tmp_path / "collect_log.csv", index=False, encoding="utf-8-sig")
+    monkeypatch.setattr(pp, "SNAP", tmp_path)
+    log = pp.build_snapshot_log({"elevator_status": {"2026-11-17 01:00:01"}})
+    assert list(log.result) == ["ok", "skip", "error"]
+    assert log.message.iloc[1].startswith("파일 없음")
+
+
+def test_snapshot_files_stop_at_collect_end(tmp_path, monkeypatch):
+    """수집 기간 끝(data_paths.COLLECT_END, 12/7 00:00) 이후 파일과 임시 파일은 읽지 않는다."""
+    import data_paths
+    src = tmp_path / "elevator_status"
+    src.mkdir()
+    for name in ["20261206_2200.json.gz", "20261206_2300.json.gz", "20261207_0000.json.gz",
+                 "20261207_0100.json.gz", "20261130_0100.json.tmp"]:
+        (src / name).write_bytes(b"")
+    monkeypatch.setattr(data_paths, "SNAP", tmp_path)
+    assert [p.name for p in data_paths.snapshot_files("elevator_status")] == [
+        "20261206_2200.json.gz", "20261206_2300.json.gz"]

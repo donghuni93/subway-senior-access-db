@@ -52,8 +52,8 @@ DELETE FROM station WHERE station_no = 150;
 INSERT INTO outage (elevator_no, seq, status, start_at, start_known)
 VALUES (1, 998, '보수중', '2026-11-17 10:00:00', 2);
 
--- T14 FK: 군집 이름(cluster_type)이 없는 (회차, 군집 번호)의 결과
-INSERT INTO cluster_result (run_id, complex_id, cluster_no) VALUES (9999, 150, 1);
+-- T14 FK: 군집 이름(cluster_type)이 없는 (회차, 군집 번호)의 결과 (기기 단위: 대상은 elevator_no)
+INSERT INTO cluster_result (run_id, elevator_no, cluster_no) VALUES (9999, 1, 1);
 
 -- T15 개체 무결성: 기본키에 NULL (05장 p.32)
 INSERT INTO line (line_no, line_nm) VALUES (NULL, '테스트선');
@@ -89,14 +89,60 @@ INSERT INTO ridership_daily (station_no, ride_date, board_all, alight_all) VALUE
 -- T25 CHECK(ver2): 60대 + 70세 이상이 총인구보다 많음
 INSERT INTO population_senior (base_ym, pop_total, pop_60s, pop_70plus) VALUES ('209901', 100, 60, 50);
 
--- T21 CASCADE 확인(오류가 아니라 결과 표로 확인): 가장 오래된 분석 회차를 지우면
+-- T26 FK(12/7 기기 단위): 없는 유지관리업체 코드의 공단 제원 (maker_cd는 있는 값)
+INSERT INTO elevator_spec (kesa_no, kind_nm, building_nm, status_nm, maint_cd, maker_cd)
+SELECT 'ZZ00026', '테스트', '테스트', '테스트', 'NOMAINT99', MIN(maker_cd) FROM manufacturer;
+
+-- T27 FK: 없는 제조업체 코드의 공단 제원 (maint_cd는 있는 값)
+INSERT INTO elevator_spec (kesa_no, kind_nm, building_nm, status_nm, maint_cd, maker_cd)
+SELECT 'ZZ00027', '테스트', '테스트', '테스트', MIN(maint_cd), 'NOMAKER99' FROM maint_company;
+
+-- T28 CHECK: 설치일이 최초설치일보다 이름
+INSERT INTO elevator_spec (kesa_no, kind_nm, building_nm, status_nm, maint_cd, maker_cd, first_install_date, install_date)
+SELECT 'ZZ00028', '테스트', '테스트', '테스트', (SELECT MIN(maint_cd) FROM maint_company), MIN(maker_cd),
+       '2020-01-01', '2019-01-01' FROM manufacturer;
+
+-- T29 UNIQUE(대체키): 이미 다른 승강기가 쓰는 공단 고유번호 (1:1 관계를 DB가 강제)
+INSERT INTO elevator (station_no, kind, elevator_nm, kesa_no)
+SELECT station_no, kind, 'T29 테스트 승강기', kesa_no FROM elevator WHERE kesa_no IS NOT NULL LIMIT 1;
+
+-- T30 FK: 공단 제원에 없는 고유번호를 가진 승강기
+INSERT INTO elevator (station_no, kind, elevator_nm, kesa_no) VALUES (150, 'EV', 'T30 테스트 승강기', 'ZZ00030');
+
+-- T31 CHECK: 에스컬레이터 방향은 상행·하행·상/하겸용만
+INSERT INTO es_registry (serial_no, station_no, unit_no, direction, exit_no, from_side, from_floor, to_side, to_floor, base_date)
+VALUES ('ZZ00031', 150, 250, '좌행', '내부', '지하', 'B1', '지하', 'B2', '2026-09-01');
+
+-- T32 UNIQUE(대체키): 같은 역에 같은 호기 번호 (일련번호만 다름)
+INSERT INTO es_registry (serial_no, station_no, unit_no, direction, exit_no, from_side, from_floor, to_side, to_floor, base_date)
+SELECT 'ZZ00032', station_no, unit_no, direction, exit_no, from_side, from_floor, to_side, to_floor, base_date
+FROM es_registry LIMIT 1;
+
+-- T33 FK: 없는 승강기의 군집 결과. 군집 회차·이름은 이 트랜잭션 안에서만 만들고(ROLLBACK으로 사라진다),
+--     실패 원인이 군집 이름이 아니라 승강기 번호임을 분명히 한다. 아래 T21도 같은 회차(@r)를 쓴다.
+INSERT INTO cluster_run (run_at, k) VALUES (NOW(), 1);
+SET @r = LAST_INSERT_ID();
+INSERT INTO cluster_type (run_id, cluster_no, cluster_nm) VALUES (@r, 1, '테스트 군집');
+INSERT INTO run_feature (run_id, feature_nm) VALUES (@r, '테스트 지표');
+INSERT INTO cluster_result (run_id, elevator_no, cluster_no) VALUES (@r, 4294967295, 1);
+
+-- T21 CASCADE 확인(오류가 아니라 결과 표로 확인): T33에서 만든 임시 분석 회차(@r)에 결과 1건을 넣고 회차를 지우면
 --     자식 run_feature·cluster_type과 손자 cluster_result가 함께 지워져 0이 나와야 한다.
-SET @r = (SELECT MIN(run_id) FROM cluster_run);
+--     승강기(elevator)는 부모 쪽이라 지워지지 않아야 한다(elevator_left = 1).
+INSERT INTO cluster_result (run_id, elevator_no, cluster_no) SELECT @r, MIN(elevator_no), 1 FROM elevator;
+SELECT 'T21 전' AS test, (SELECT COUNT(*) FROM cluster_result WHERE run_id = @r) AS cluster_result_before;
 DELETE FROM cluster_run WHERE run_id = @r;
 SELECT 'T21' AS test,
        (SELECT COUNT(*) FROM run_feature WHERE run_id = @r)    AS run_feature_left,
        (SELECT COUNT(*) FROM cluster_type WHERE run_id = @r)   AS cluster_type_left,
-       (SELECT COUNT(*) FROM cluster_result WHERE run_id = @r) AS cluster_result_left;
+       (SELECT COUNT(*) FROM cluster_result WHERE run_id = @r) AS cluster_result_left,
+       (SELECT COUNT(*) FROM elevator WHERE elevator_no = (SELECT MIN(elevator_no) FROM elevator)) AS elevator_left;
 
 ROLLBACK;
+-- 잔여 행 점검: 테스트용 행이 하나도 남지 않아야 한다(모두 0)
+SELECT 'residue' AS chk,
+       (SELECT COUNT(*) FROM elevator_spec WHERE kesa_no LIKE 'ZZ%') AS spec,
+       (SELECT COUNT(*) FROM elevator WHERE elevator_nm LIKE 'T__ 테스트%') AS elevator,
+       (SELECT COUNT(*) FROM es_registry WHERE serial_no LIKE 'ZZ%') AS es_registry,
+       (SELECT COUNT(*) FROM cluster_type WHERE cluster_nm = '테스트 군집') AS cluster_type;
 SELECT 'done' AS constraint_tests;
