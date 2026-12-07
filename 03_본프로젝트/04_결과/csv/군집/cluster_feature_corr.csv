@@ -1,4 +1,4 @@
 ﻿feature,age_years,inspect_issue,log_outage
-age_years,1.0,0.168,0.065
-inspect_issue,0.168,1.0,0.076
-log_outage,0.065,0.076,1.0
+age_years,1.0,0.168,0.066
+inspect_issue,0.168,1.0,0.082
+log_outage,0.066,0.082,1.0

@@ -19,6 +19,7 @@ from pathlib import Path
 import myloginpath
 import pandas as pd
 import pymysql
+from data_paths import COLLECT_END
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 CLEAN = PROJECT_DIR / "07_데이터" / "2_정제"  # data_paths.CLEAN과 같다
@@ -200,6 +201,16 @@ def refresh_profile(cur) -> int:
     return cur.execute(PROFILE_SQL.format(holidays=holidays))
 
 
+def load_snapshot_log(cur) -> int:
+    """수집 기록을 넣고, 수집 기간 끝(data_paths.COLLECT_END) 이후의 수집 기록은 지운다.
+    upsert는 지우지 않으므로 마감 전에 적재된 기록(12/7 00:00 스냅샷)이 남아 수집 기간·공백 뷰를 늘린다.
+    파일 적재 기록(source가 'file:'로 시작)은 수집 기록이 아니므로 남긴다."""
+    csv, cols, update = TABLES["load_log"]
+    n = upsert(cur, "load_log", cols, update, records(read(csv), cols))
+    cur.execute("DELETE FROM load_log WHERE source NOT LIKE 'file:%%' AND run_at >= %s", (COLLECT_END,))
+    return n
+
+
 LIVE = ["elevator", "exit_closure", "outage", "load_log"]  # 매시 수집분만 반영(공단 번호는 elevator_link.csv 그대로)
 
 
@@ -219,6 +230,8 @@ def main(argv: list[str]) -> int:
                         n = load_elevator(cur)
                     elif table == "ridership_profile":
                         n = refresh_profile(cur)
+                    elif table == "load_log":
+                        n = load_snapshot_log(cur)
                     else:
                         csv, cols, update = TABLES[table]
                         n = upsert(cur, table, cols, update, records(read(csv), cols))

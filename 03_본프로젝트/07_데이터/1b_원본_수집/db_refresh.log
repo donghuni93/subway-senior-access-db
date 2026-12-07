@@ -1106,3 +1106,11 @@ elevator          2,766 rows
 exit_closure          8 rows
 outage            2,463 rows
 load_log          1,406 rows
+elevator            2,751 rows
+outage              2,703 rows
+exit_closure            8 rows
+snapshot_log        1,687 rows
+elevator          2,751 rows
+exit_closure          8 rows
+outage            2,703 rows
+load_log          1,687 rows
