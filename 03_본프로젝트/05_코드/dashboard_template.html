@@ -3,138 +3,267 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>지하철 고령 이용·승강기 정보 (정적 대시보드)</title>
+<title>지하철 승강기 고장 DB</title>
+<meta name="claude:search" content="서울 지하철 승강기 고장 이력을 직접 수집하고 공단 제원·승하차·고령인구와 키로 연결한 데이터베이스 프로젝트의 최종 대시보드다. 지하철 노선도처럼 생긴 메뉴로 DB 구현(데이터 연결, 스키마·정규화, 고장 정제, 뷰, 질의 결과)과 서비스(교통약자, 역 관리자) 화면을 오간다. 데이터베이스 텀프로젝트 발표 자료, 노선도형 대시보드.">
 <!--
   이 파일은 export_dashboard_html.py가 만든다. 직접 고치지 말고 05_코드/dashboard_template.html을 고친 뒤 다시 내보낸다.
-  화면 구성·문구는 app.py(Streamlit 대시보드)와 같다. 외부 라이브러리·인터넷 없이 열린다.
+  12/7 최종판부터 app.py(Streamlit)와 화면 구성이 다르다(01_문서/1207_대시보드_최종판_개편_결정.md).
+  고정 서술은 dashboard_story.py, 숫자는 내보낼 때 DB에서 센 값이다. 외부 라이브러리·웹폰트·인터넷 없이 열린다.
 -->
 <style>
-:root{--bg:#fff;--fg:#0b0b0b;--mut:#52514e;--line:#d6d5d0;--card:#f7f7f5;--senior:#1c5cab;--others:#8a8984;--accent:#d95926;
---s0:#2a78d6;--s1:#eb6834;--focus:#2a78d6;--err-bg:#fdecea;--err-fg:#8a1c12;--warn-bg:#fff6dc;--warn-fg:#6b4a00;--ok-bg:#e6f5ec;--ok-fg:#14532d;--info-bg:#e8f1fc;--info-fg:#123e73}
-@media(prefers-color-scheme:dark){:root{--bg:#0e1117;--fg:#f0efec;--mut:#c3c2b7;--line:#30333b;--card:#161a22;--senior:#5598e7;--others:#6f6e69;--accent:#eb6834;
---s0:#3987e5;--s1:#d95926;--err-bg:#3b1715;--err-fg:#ffb4ab;--warn-bg:#3a2d06;--warn-fg:#ffd98a;--ok-bg:#0f2e1c;--ok-fg:#9fe0b6;--info-bg:#10243d;--info-fg:#a9cdf5}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
-main{max-width:1200px;margin:0 auto;padding:20px 24px 80px}
-h1{font-size:28px;margin:4px 0 8px}h2{font-size:24px;margin:24px 0 4px}h3{font-size:19px;margin:28px 0 8px}
-.sub{font-size:20px;font-weight:600;margin:16px 0 12px}
-.cap{color:var(--mut);font-size:14px;margin:6px 0 12px}
+/* VOICE  업무용 제출 화면. 경제지 그래픽 데스크처럼 촘촘하고 정돈된 표·차트, 장식 없음
+   IDEA   지하철 노선도와 역명판. DB 처리 흐름이 노선, 테이블·뷰가 역, 조인 키가 환승역이다
+   PICTURE 화면마다 큰 그림 하나: 데이터 연결 노선도, 스키마 지도, 뷰 파이프라인(기기 한 대가 지나가는 노선), 역 선택 결과
+   COLOUR 흰 바탕·검정 글자. 데이터는 노인 파랑·강조 주황(theme.py 토큰), 노선 색은 메뉴·호선 배지에만
+   TYPE   Pretendard → 맑은 고딕. 굵은 역명판 제목, 본문 16px
+   LAYOUT 맨 위 두 노선 메뉴, 그 아래 역명판(이전 역·현재 역·다음 역), 핵심 수치 줄, 주 그림. 720px까지 2열, 600px 이하 1열 */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1117);--ink:light-dark(#0b0b0b,#f0efec);--mut:light-dark(#52514e,#c3c2b7);
+--line:light-dark(#d6d5d0,#30333b);--card:light-dark(#f6f6f4,#161a22);--rule:light-dark(#0b0b0b,#f0efec);
+--senior:light-dark(#1c5cab,#5598e7);--others:light-dark(#8a8984,#6f6e69);--accent:light-dark(#d95926,#eb6834);
+--s0:light-dark(#2a78d6,#3987e5);--s1:light-dark(#eb6834,#d95926);--focus:#2a78d6;
+--err-bg:light-dark(#fdecea,#3b1715);--err-fg:light-dark(#8a1c12,#ffb4ab);--warn-bg:light-dark(#fff6dc,#3a2d06);--warn-fg:light-dark(#6b4a00,#ffd98a);
+--ok-bg:light-dark(#e6f5ec,#0f2e1c);--ok-fg:light-dark(#14532d,#9fe0b6);--info-bg:light-dark(#e8f1fc,#10243d);--info-fg:light-dark(#123e73,#a9cdf5);
+--db:#00a84d;--sv:#996cac;--route:var(--db)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
+@media(max-width:600px){.wrap{padding-left:16px;padding-right:16px}}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:8px 0 4px}
-.seg button{border:0;background:var(--bg);color:var(--fg);padding:8px 18px;font:inherit;cursor:pointer;border-right:1px solid var(--line)}
-.seg button:last-child{border-right:0}.seg button[aria-pressed=true]{background:var(--senior);color:#fff;font-weight:600}
-.row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;margin:8px 0}
-.row>label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mut);min-width:200px;flex:1}
-input[type=text],select{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
-.radio{display:flex;gap:14px;color:var(--fg);font-size:16px}.radio label{display:flex;gap:4px;align-items:center;cursor:pointer}
-input[type=range]{width:100%}
-.metrics{display:flex;flex-wrap:wrap;gap:16px;margin:12px 0}
-.metric{border:1px solid var(--line);border-radius:10px;padding:12px 16px;width:260px;background:var(--bg)}
-.metric .l{font-size:14px;color:var(--mut)}.metric .v{font-size:30px;font-weight:600;line-height:1.3}
-.metric .d{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:12px;background:var(--err-bg);color:var(--err-fg);font-size:14px}
-.metric .h{font-size:12.5px;color:var(--mut);margin-top:4px}
-.alert{border-radius:10px;padding:12px 16px;margin:12px 0}.alert h4{margin:0 0 4px;font-size:19px}.alert ul{margin:4px 0;padding-left:22px}
-.error{background:var(--err-bg);color:var(--err-fg)}.warn{background:var(--warn-bg);color:var(--warn-fg)}
-.ok{background:var(--ok-bg);color:var(--ok-fg)}.info{background:var(--info-bg);color:var(--info-fg)}
+a{color:var(--senior)}
+h2{font-size:22px;line-height:1.3;margin:40px 0 6px;letter-spacing:-.01em}
+h3{font-size:18px;margin:24px 0 6px}
+p{margin:6px 0 10px;max-width:72ch}
+.cap{color:var(--mut);font-size:14px;margin:6px 0 12px;max-width:90ch}
+.src{color:var(--mut);font-size:13px;margin:10px 0 0}
+.src b{font-weight:600}
+code,.mono{font-family:Consolas,"D2Coding",ui-monospace,monospace;font-size:.92em}
+
+/* ── 상단: 프로젝트 이름 + 노선도 메뉴 */
+header.top{border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:20}
+.brand{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding-top:12px}
+.brand b{font-size:17px;letter-spacing:-.01em}.brand span{color:var(--mut);font-size:13px}
+.map{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:0 6px;padding:6px 0 10px;overflow-x:auto}
+.xfer{grid-row:1/3;display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;padding:4px 10px 4px 0}
+.xfer .ring{width:30px;height:30px;border-radius:50%;border:3px solid var(--ink);background:var(--bg);display:grid;place-items:center;position:relative}
+.xfer .ring::after{content:"";width:12px;height:12px;border-radius:50%;background:transparent}
+.xfer[aria-current=page] .ring::after{background:var(--ink)}
+.xfer .nm{font-size:13px;font-weight:700;white-space:nowrap}
+.rt{display:flex;justify-self:start;width:max-content;align-items:center;position:relative;padding:2px 0}
+.rt::before{content:"";position:absolute;left:-18px;right:44px;top:15px;height:6px;border-radius:3px;background:var(--c)}
+.rt .lb{position:relative;z-index:1;font-size:12px;font-weight:700;color:#fff;background:var(--c);border-radius:999px;padding:2px 10px;margin-right:10px;white-space:nowrap}
+.st{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;padding:2px 10px;min-width:88px}
+.st i{width:20px;height:20px;border-radius:50%;background:var(--bg);border:4px solid var(--c);display:block}
+.st span{font-size:13px;white-space:nowrap;color:var(--mut)}
+@media(max-width:900px){.st{min-width:0;padding:2px 5px}.st span{font-size:12px}.rt .lb{margin-right:4px;padding:2px 8px}}
+.st:hover span{color:var(--ink)}
+.st[aria-current=page] i{background:var(--c);box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--c)}
+.st[aria-current=page] span{color:var(--ink);font-weight:700}
+
+/* ── 역명판(화면 제목) */
+.sign{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;margin:22px 0 6px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.sign .cur{background:var(--route);color:var(--on-route,#fff);padding:12px 28px;text-align:center;min-width:min(60vw,360px)}
+.sign .cur small{display:block;font-size:13px;opacity:.92;font-weight:600}
+.sign .cur h1{margin:0;font-size:clamp(26px,3.4vw,36px);line-height:1.15;letter-spacing:-.02em}
+.sign button{border:0;background:var(--card);color:var(--ink);font:inherit;font-size:14px;cursor:pointer;padding:8px 14px;display:flex;align-items:center;gap:6px}
+.sign button:hover{background:color-mix(in srgb,var(--route) 12%,var(--card))}
+.sign .prev{justify-content:flex-start}.sign .next{justify-content:flex-end;text-align:right}
+.sign button[disabled]{cursor:default;color:var(--mut);background:var(--card)}
+.lead{font-size:18px;line-height:1.55;margin:14px 0 4px;max-width:80ch}
+.lead b{font-weight:700}
+@media(max-width:600px){.sign{grid-template-columns:1fr 1fr}.sign .cur{grid-column:1/3;grid-row:1}.sign .cur{min-width:0}}
+
+/* ── 핵심 수치 줄(신문 그래픽처럼 위 굵은 선 + 큰 숫자) */
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:14px 22px;margin:18px 0 8px}
+.fig1{border-top:3px solid var(--rule);padding-top:6px}
+.fig1 .v{font-size:clamp(24px,2.6vw,32px);font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fig1 .v small{font-size:15px;font-weight:600;color:var(--mut);margin-left:2px}
+.fig1 .l{font-size:14px;font-weight:600}.fig1 .h{font-size:13px;color:var(--mut);line-height:1.45}
+.fig1.hl{border-top-color:var(--accent)}
+
+/* ── 왜 이렇게 했나 */
+.why{border-left:4px solid var(--route);background:var(--card);border-radius:0 8px 8px 0;padding:10px 16px;margin:14px 0}
+.why h4{margin:0 0 4px;font-size:15px}
+.why p,.why ul{margin:4px 0;font-size:15px}.why ul{padding-left:20px}
+
+/* ── 공통 부품 */
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:720px){.grid3{grid-template-columns:1fr}}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+.panel{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--bg)}
+.panel h3{margin-top:0}
+.scroll{overflow-x:auto}
+.chartbox{overflow-x:auto;margin:6px 0}
+.chartbox>svg{display:block;width:100%;min-width:620px;height:auto}
+.chartbox.free>svg{min-width:0}
+svg text{fill:var(--ink);font-size:13px}svg .mut{fill:var(--mut)}svg .ax{stroke:var(--line)}
+svg .halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 .tbl{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0}
 table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-th{position:sticky;top:0;background:var(--card);cursor:pointer;user-select:none;font-weight:600}
+th,td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;vertical-align:top}
+td.wrap{white-space:normal;min-width:16em}
+th{position:sticky;top:0;background:var(--card);font-weight:600;z-index:1}
+th.sortable{cursor:pointer;user-select:none}
 th[aria-sort=ascending]::after{content:" ▲"}th[aria-sort=descending]::after{content:" ▼"}
 td.n{text-align:right;font-variant-numeric:tabular-nums}
-.btn{font:inherit;font-size:14px;padding:5px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);cursor:pointer}
+tbody tr:hover td{background:color-mix(in srgb,var(--senior) 6%,transparent)}
+.btn{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer;min-height:36px}
 .btn:hover{background:var(--card)}
-details{margin:8px 0}summary{cursor:pointer;color:var(--mut)}
-.cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:800px){.cols{grid-template-columns:1fr}}
-.chart{width:100%;height:auto;display:block}
-.chart text{fill:var(--fg);font-size:13px}.chart .ax{stroke:var(--line)}.chart .mut{fill:var(--mut)}
-.legend{display:flex;gap:16px;font-size:14px;margin:4px 0}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.chk{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--fg);font-size:14px}
-.snap{font-size:14px}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+details{margin:8px 0}summary{cursor:pointer;color:var(--mut);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;margin:10px 0}
+.row>label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mut);min-width:180px}
+input[type=text],select{font:inherit;font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:40px}
+input[type=range]{width:100%;accent-color:var(--senior)}
+.radio{display:flex;gap:14px;color:var(--ink);font-size:15px}.radio label{display:flex;gap:4px;align-items:center;cursor:pointer}
+.chk{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--ink);font-size:14px}.chk label{display:flex;gap:4px;align-items:center}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;margin:4px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.alert{border-radius:10px;padding:10px 16px;margin:12px 0}.alert h4{margin:0 0 4px;font-size:17px}.alert ul{margin:4px 0;padding-left:22px}
+.error{background:var(--err-bg);color:var(--err-fg)}.warn{background:var(--warn-bg);color:var(--warn-fg)}
+.ok{background:var(--ok-bg);color:var(--ok-fg)}.info{background:var(--info-bg);color:var(--info-fg)}
+.ln{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:11px;font-size:12px;font-weight:700;line-height:1;vertical-align:1px}
+.tag{display:inline-block;padding:0 7px;border-radius:10px;font-size:12px;font-weight:600;line-height:20px;white-space:nowrap;border:1px solid var(--line);color:var(--mut)}
+.tag.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tag.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:transparent}
+.tag.err{background:var(--err-bg);color:var(--err-fg);border-color:transparent}
+.tag.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:transparent}
+.hbar{display:grid;grid-template-columns:minmax(8em,13em) minmax(0,1fr) 5.5em;align-items:center;gap:4px 10px;font-size:14px}
+.hbar .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbar .b{height:16px;background:var(--line);border-radius:0 4px 4px 0;position:relative}
+.hbar .b>i{position:absolute;left:0;top:0;bottom:0;border-radius:0 4px 4px 0;background:var(--c,var(--senior))}
+.hbar .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 노선 띠: 역(단계)을 가로로 잇는다. 좁으면 세로 */
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);position:relative;margin:16px 0 8px;list-style:none;padding:0}
+.strip::before{content:"";position:absolute;left:calc(50% / var(--n));right:calc(50% / var(--n));top:11px;height:6px;border-radius:3px;background:var(--sc,var(--route))}
+.strip li{position:relative;text-align:center;padding:0 8px}
+.strip li>i{display:block;width:28px;height:28px;margin:0 auto 6px;border-radius:50%;background:var(--bg);border:5px solid var(--sc,var(--route))}
+.strip li.big>i{background:var(--sc,var(--route))}
+.strip li b{display:block;font-size:15px;line-height:1.3}
+.strip li span{display:block;font-size:13px;color:var(--mut);line-height:1.4}
+.strip li code{font-size:12px;color:var(--mut)}
+@media(max-width:720px){.strip{grid-auto-flow:row;grid-auto-columns:auto}.strip::before{left:11px;right:auto;top:14px;bottom:14px;width:6px;height:auto}
+.strip li{text-align:left;display:grid;grid-template-columns:28px minmax(0,1fr);gap:0 12px;padding:4px 0}.strip li>i{grid-row:1/4;margin:0}}
+.qchain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:16px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.qchain>div{padding:14px 18px;border-right:1px solid var(--line);position:relative}
+.qchain>div:last-child{border-right:0}
+.qchain .q{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);font-weight:700;font-size:14px;margin-bottom:6px}
+.qchain h3{margin:0 0 4px;font-size:18px}.qchain p{font-size:14px;margin:0 0 6px;color:var(--mut)}
+.qchain .ans{font-size:15px;color:var(--ink)}
+@media(max-width:720px){.qchain{grid-template-columns:1fr}.qchain>div{border-right:0;border-bottom:1px solid var(--line)}}
+.compare{width:100%}.compare td{white-space:normal;padding:8px 12px;font-size:15px}.compare td:last-child{font-weight:600}
+.routes2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin:12px 0}
+.routes2>button{all:unset;cursor:pointer;border:1px solid var(--line);border-top:6px solid var(--c);border-radius:10px;padding:12px 16px;display:block}
+.routes2>button:hover{background:var(--card)}.routes2>button:focus-visible{outline:3px solid var(--focus)}
+.routes2 b{font-size:17px}.routes2 span{display:block;color:var(--mut);font-size:14px;margin-top:2px}
+@media(max-width:600px){.routes2{grid-template-columns:1fr}}
+/* 스키마 층 */
+.layers{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:12px 0}
+@media(max-width:1100px){.layers{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.layers{grid-template-columns:minmax(0,1fr)}}
+.layer{border-top:6px solid var(--db);padding-top:6px}
+.layer h3{margin:0;font-size:16px}.layer>.cap{font-size:13px;margin:2px 0 8px}
+.tcard{border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin:0 0 8px;font-size:13px;line-height:1.45;background:var(--bg)}
+.tcard .tn{display:flex;justify-content:space-between;gap:8px;font-size:14px;font-weight:700}
+.tcard .tn span{font-weight:400;color:var(--mut);font-variant-numeric:tabular-nums}
+.tcard .tr{color:var(--mut);margin-bottom:3px}
+.tcard .tk{overflow-wrap:anywhere}.tcard .tk b{font-size:11px;color:var(--mut)}
+.tcard .fk{color:var(--ink);overflow-wrap:anywhere}.tcard .fk .tag{margin-left:4px;font-size:11px;line-height:17px}
+.norm{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:16px;align-items:center;margin:12px 0}
+.norm .arrow{font-size:32px;color:var(--db);font-weight:700}
+@media(max-width:720px){.norm{grid-template-columns:minmax(0,1fr)}.norm .arrow{transform:rotate(90deg);justify-self:center}}
+.stack100{display:flex;height:64px;border-radius:8px;overflow:hidden;gap:2px;margin:10px 0}
+.stack100>div{display:flex;flex-direction:column;justify-content:center;padding:0 10px;color:#fff;min-width:0;overflow:hidden;white-space:nowrap}
+.stack100 b{font-size:15px}.stack100 span{font-size:13px}
+.trip{position:relative;padding-top:12px}.trip h3{font-size:16px;margin:0 0 0 34px}.trip>.cap{margin:0 0 8px 34px}
+.trip .tripn{position:absolute;left:14px;top:12px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+.trip p{font-size:15px}.trip .tbl{margin:4px 0}
+footer{border-top:1px solid var(--line);margin-top:56px;padding:16px 0 40px;color:var(--mut);font-size:13px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 6px}.hbar{grid-template-columns:minmax(6em,9em) minmax(0,1fr) 4.5em}}
+@media print{header.top{position:static}.sign button{display:none}.sign{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<main>
-<h1>🛗 지하철 고령 이용·승강기 정보</h1>
-<div id="banner"></div>
-<div class="seg" role="group" aria-label="화면 선택" id="nav"></div>
-<div id="page"></div>
+<header class="top"><div class="wrap">
+  <div class="brand"><b>서울 지하철 승강기 고장 DB</b><span>엔지니어링DB 텀프로젝트 11조 · MySQL <code>subway_access_db</code></span></div>
+  <nav class="map" id="map" aria-label="화면 노선도"></nav>
+</div></header>
+<main class="wrap" id="main">
+  <div id="sign"></div>
+  <div id="page"></div>
 </main>
+<footer><div class="wrap" id="foot"></div></footer>
 <script>
 "use strict";
+{
 const DATA = /*__DATA__*/null;
 
 // ───────────────────────── 데이터 준비({cols, rows} → 객체 배열)
-function T(t) { return t.rows.map(r => Object.fromEntries(t.cols.map((c, i) => [c, r[i]]))); }
-const D = {};
-for (const [k, v] of Object.entries(DATA)) D[k] = (v && v.cols && v.rows) ? T(v) : v;
+const T = t => t.rows.map(r => Object.fromEntries(t.cols.map((c, i) => [c, r[i]])));
+const isTbl = v => v && Array.isArray(v.cols) && Array.isArray(v.rows);
+function unpack(o) { if (isTbl(o)) return T(o); if (o && typeof o === "object" && !Array.isArray(o)) { const r = {}; for (const [k, v] of Object.entries(o)) r[k] = unpack(v); return r; } return o; }
+const D = unpack(DATA);
+const S = D.story;
 const KIND = {EV: "엘리베이터", ES: "에스컬레이터"};
 const MOVES = "승차+하차 합계(이동 횟수)이며 사람 수가 아니다";
-const TOP_EV = 10, TOP_ES = 20;
-const SLOTS = Array.from({length: 20}, (_, i) => i + 5);
-const NOW = parseTs(D.period.last_at);  // 정적 스냅샷이므로 '지금'은 마지막 수집 시각
 const groupBy = (arr, key) => arr.reduce((m, r) => ((m[r[key]] ||= []).push(r), m), {});
-const BY = {
-  profile: groupBy(D.profile, "complex_id"), elevators: groupBy(D.elevators, "complex_id"),
-  closures: groupBy(D.closures, "complex_id"), history: groupBy(D.history, "complex_id"),
-};
-const COMPLEX_NM = Object.fromEntries(D.stations.map(s => [s.complex_id, s.complex_nm]));
+const UP = D.unit_priority, UP_BY = Object.fromEntries(UP.map(r => [r.elevator_no, r]));
 
 // ───────────────────────── 표시 도우미
 function parseTs(s) { if (!s) return null; const [d, t = "00:00"] = s.split(" "); const [y, m, dd] = d.split("-").map(Number); const [h, mi] = t.split(":").map(Number); return new Date(y, m - 1, dd, h, mi); }
 const p2 = n => String(n).padStart(2, "0");
 function fmtTs(s, f = "md hm") {
   const d = typeof s === "string" ? parseTs(s) : s; if (!d) return "-";
-  const md = `${p2(d.getMonth() + 1)}/${p2(d.getDate())}`, hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  return f === "md" ? md : f === "kr" ? `${p2(d.getMonth() + 1)}월 ${p2(d.getDate())}일 ${hm}` : `${md} ${hm}`;
+  const md = `${d.getMonth() + 1}/${d.getDate()}`, hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  return f === "md" ? md : f === "kr" ? `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}` : `${md} ${hm}`;
 }
-const slotLabel = s => s === 5 ? "06시 이전" : s === 24 ? "24시 이후" : `${p2(s)}시`;
-const hourSlotOf = d => { const h = d.getHours(); return h === 0 ? 24 : h < 6 ? 5 : h; };
-const dayTypeOf = d => (d.getDay() === 0 || d.getDay() === 6) ? "주말" : "평일";
 const num = (v, dig = 0) => v == null || Number.isNaN(Number(v)) ? "-" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: dig, minimumFractionDigits: 0});
+const pct = (a, b, dig = 1) => b ? `${(100 * a / b).toFixed(dig)}%` : "-";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const statusLabel = s => s === "사용가능" ? "✅ 사용가능" : `⛔ ${s}`;
-const startLabel = k => k === 0 ? "모름(처음 확인 때 이미 멈춤·공백 직후)" : "확인";
-const yesNo = v => v === 1 ? "예" : v === 0 ? "아니오" : "-";
-const hoursSince = (a, b) => (a && b) ? (b - a) / 3600000 : null;
+const NOW = parseTs(D.period.last_at);
 
 function h(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (v == null) continue;
-    if (k === "html") e.innerHTML = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+    if (v == null || v === false) continue;
+    if (k === "html") e.innerHTML = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? "" : v);
   }
-  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 }
 const cap = text => h("p", {class: "cap"}, text);
-const sec = text => h("h3", {}, text);
+const src = files => h("p", {class: "src"}, h("b", {}, "출처 문서 "), files);
 const alertBox = (kind, html) => h("div", {class: `alert ${kind}`, role: kind === "error" ? "alert" : null, html});
-
-function metrics(items) {  // [이름, 값, 도움말, 경고]
-  return h("div", {class: "metrics"}, items.map(([l, v, help, warn]) => h("div", {class: "metric", title: help || null},
-    h("div", {class: "l"}, l), h("div", {class: "v"}, v), warn ? h("div", {class: "d"}, warn) : null,
-    help ? h("div", {class: "h"}, help) : null)));
+function why(title, body) { return h("div", {class: "why"}, h("h4", {}, title), ...(Array.isArray(body) ? [h("ul", {}, body.map(b => h("li", {}, b)))] : [h("p", {}, body)])); }
+function figs(items) {  // [이름, 값, 단위, 도움말, 강조]
+  return h("div", {class: "figs"}, items.map(([l, v, unit, help, hl]) => h("div", {class: "fig1" + (hl ? " hl" : "")},
+    h("div", {class: "l"}, l), h("div", {class: "v"}, v, unit ? h("small", {}, unit) : null), help ? h("div", {class: "h"}, help) : null)));
 }
+function lineBadge(n) {
+  const c = D.colors.line[String(n)];
+  return c ? h("span", {class: "ln", style: `background:${c[0]};color:${c[1]}`, title: `${n}호선`}, String(n)) : h("span", {class: "ln"}, String(n));
+}
+const tag = (text, kind = "") => h("span", {class: `tag ${kind}`}, text);
 
-// 표: cols = [[머리글, 값 함수, 숫자 여부]]. 머리글을 누르면 정렬된다.
-function table(cols, rows, maxH = 420) {
+// 표: cols = [[머리글, 값 함수, 숫자 여부, 표시 함수(값 → 글자·노드)]]. 머리글을 누르면 정렬된다.
+function table(cols, rows, maxH = 420, {sortable = true, wrapCols = []} = {}) {
   const wrap = h("div", {class: "tbl", style: `max-height:${maxH}px`});
   let sortI = -1, dir = 1;
   const draw = () => {
     let rs = rows;
-    if (sortI >= 0) {
-      const f = cols[sortI][1];
-      rs = [...rows].sort((a, b) => { const x = f(a), y = f(b); if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * dir; });
-    }
-    const t = h("table", {}, h("thead", {}, h("tr", {}, cols.map(([name], i) => h("th", {
-      scope: "col", tabindex: 0, "aria-sort": i === sortI ? (dir > 0 ? "ascending" : "descending") : null,
-      onclick: () => { dir = sortI === i ? -dir : 1; sortI = i; draw(); },
-      onkeydown: ev => { if (ev.key === "Enter") { dir = sortI === i ? -dir : 1; sortI = i; draw(); } },
-    }, name)))), h("tbody", {}, rs.map(r => h("tr", {}, cols.map(([, f, isNum, fmt]) => {
-      const v = f(r); return h("td", {class: isNum ? "n" : null}, fmt ? fmt(v) : (isNum ? num(v, 1) : (v ?? "-")));
-    })))));
-    wrap.replaceChildren(t);
+    if (sortI >= 0) { const f = cols[sortI][1]; rs = [...rows].sort((a, b) => { const x = f(a), y = f(b); if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * dir; }); }
+    const head = cols.map(([name], i) => h("th", sortable ? {scope: "col", class: "sortable", tabindex: 0, "aria-sort": i === sortI ? (dir > 0 ? "ascending" : "descending") : null,
+      onclick: () => { dir = sortI === i ? -dir : 1; sortI = i; draw(); }, onkeydown: ev => { if (ev.key === "Enter") { dir = sortI === i ? -dir : 1; sortI = i; draw(); } }} : {scope: "col"}, name));
+    const body = rs.map(r => h("tr", {}, cols.map(([, f, isNum, fmt], i) => {
+      const v = f(r); const out = fmt ? fmt(v, r) : (isNum ? num(v, 1) : (v ?? "-"));
+      return h("td", {class: isNum ? "n" : wrapCols.includes(i) ? "wrap" : null}, out);
+    })));
+    wrap.replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, head)), h("tbody", {}, body)));
   };
   draw();
   return wrap;
@@ -142,66 +271,162 @@ function table(cols, rows, maxH = 420) {
 
 // CSV 내려받기. 문자열이 = + - @ 탭·CR로 시작하면 작은따옴표를 붙여 수식 실행을 막는다(db.csv_safe와 같다).
 function csvButton(cols, rows, name) {
-  return h("button", {class: "btn", onclick: () => {
+  return h("button", {class: "btn", type: "button", onclick: () => {
     const q = v => { if (v == null) return ""; let s = String(v); if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const lines = [cols.map(c => q(c[0])).join(","), ...rows.map(r => cols.map(([, f]) => q(f(r))).join(","))];
     const a = h("a", {href: URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv"})), download: `${name}.csv`});
     document.body.append(a); a.click(); a.remove();
-  }}, "⬇ CSV 내려받기");
+  }}, "CSV 내려받기");
 }
 
-// ───────────────────────── SVG 차트 (마우스를 올리면 <title> 설명이 뜬다)
+// 가로 막대(HTML): items = [{label, value, color, tip, valueText}]
+function hbars(items, {max} = {}) {
+  const m = max ?? Math.max(...items.map(i => i.value || 0), 1);
+  return h("div", {class: "hbar", role: "list"}, items.flatMap(it => [
+    h("div", {class: "t", title: it.label}, it.label),
+    h("div", {class: "b", title: it.tip || null}, h("i", {style: `width:${Math.max(0.5, 100 * (it.value || 0) / m)}%;${it.color ? `--c:${it.color}` : ""}`})),
+    h("div", {class: "v"}, it.valueText ?? num(it.value)),
+  ]));
+}
+
+// ───────────────────────── SVG
 const NS = "http://www.w3.org/2000/svg";
 function s(tag, attrs = {}, ...kids) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
-  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  for (const k of kids.flat(Infinity)) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 }
 const tip = t => s("title", {}, t);
 function niceMax(v) { if (!(v > 0)) return 1; const p = 10 ** Math.floor(Math.log10(v)); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
 function legend(items) { return h("div", {class: "legend"}, items.map(([n, c]) => h("span", {}, h("i", {style: `background:${c}`}), n))); }
+const chart = (svg, free) => h("div", {class: "chartbox" + (free ? " free" : "")}, svg);
 
-// 세로 쌓은 막대: cats(가로축 이름), series=[{name, color, values}]
+// ───────────────────────── 화면 목록(노선도 메뉴)
+const ROUTES = [  // 발표 순서(12/8 사용자 결정): 개요 → 서비스(무엇을 할 수 있나) → DB 구현(어떻게 만들었나)
+  {id: "service", name: "서비스", color: "var(--sv)", stations: ["rider", "manager"]},
+  {id: "db", name: "DB 구현", color: "var(--db)", stations: ["link", "schema", "clean", "pipe", "query", "collect"]},
+];
+const PAGES = {};   // id → {render}
+const ORDER = ["overview", ...ROUTES.flatMap(r => r.stations)];
+const NAMES = {overview: "개요", link: "데이터 연결", schema: "스키마·정규화", clean: "고장 정제", pipe: "뷰·기기 따라가기",
+  query: "질의 결과", collect: "수집·한계", rider: "교통약자", manager: "역 관리자"};
+const routeOf = id => id === "overview" ? null : ROUTES.find(r => r.stations.includes(id));
+
+function drawMap(cur) {
+  const map = document.getElementById("map");
+  const x = h("button", {class: "xfer", type: "button", "aria-current": cur === "overview" ? "page" : null, onclick: () => go("overview")},
+    h("span", {class: "ring"}), h("span", {class: "nm"}, "개요"));
+  const rows = ROUTES.map(r => h("div", {class: "rt", style: `--c:${r.color}`},
+    h("span", {class: "lb"}, r.name),
+    r.stations.map(id => h("button", {class: "st", type: "button", "aria-current": cur === id ? "page" : null, onclick: () => go(id)}, h("i"), h("span", {}, NAMES[id])))));
+  map.replaceChildren(x, ...rows);
+}
+function drawSign(cur) {
+  const i = ORDER.indexOf(cur), prev = ORDER[i - 1], next = ORDER[i + 1], r = routeOf(cur);
+  document.documentElement.style.setProperty("--route", r ? r.color : "var(--ink)");
+  document.documentElement.style.setProperty("--on-route", r ? "#fff" : "var(--bg)");
+  const label = r ? `${r.name} 노선 · ${r.stations.indexOf(cur) + 1}번째 역` : "두 노선의 환승역";
+  document.getElementById("sign").replaceChildren(h("div", {class: "sign"},
+    h("button", {class: "prev", type: "button", disabled: !prev, onclick: () => prev && go(prev), "aria-label": prev ? `이전 화면: ${NAMES[prev]}` : null}, prev ? ["← ", NAMES[prev]] : ""),
+    h("div", {class: "cur"}, h("small", {}, label), h("h1", {}, NAMES[cur])),
+    h("button", {class: "next", type: "button", disabled: !next, onclick: () => next && go(next), "aria-label": next ? `다음 화면: ${NAMES[next]}` : null}, next ? [NAMES[next], " →"] : "")));
+}
+function go(id, push = true) {
+  if (!PAGES[id]) id = "overview";
+  drawMap(id); drawSign(id);
+  const page = document.getElementById("page");
+  page.replaceChildren();
+  try { PAGES[id].render(page); }
+  catch (err) { console.error(err); page.append(alertBox("error", `이 화면을 그리다 오류가 났습니다: ${esc(err.message)}`)); }
+  if (push && location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
+  window.scrollTo(0, 0);
+}
+document.addEventListener("keydown", ev => {
+  if (ev.target.closest("input,select,textarea") || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+  const cur = (location.hash || "#overview").slice(1), i = ORDER.indexOf(cur);
+  if (ev.key === "ArrowRight" && ORDER[i + 1]) go(ORDER[i + 1]);
+  if (ev.key === "ArrowLeft" && i > 0) go(ORDER[i - 1]);
+});
+window.addEventListener("hashchange", () => go(location.hash.slice(1), false));
+
+// 노선 띠: steps = [{t, s, code, big}]
+function strip(steps, color) {
+  return h("ol", {class: "strip", style: `--n:${steps.length};${color ? `--sc:${color}` : ""}`},
+    steps.map(st => h("li", {class: st.big ? "big" : null}, h("i"), h("b", {}, st.t), st.s ? h("span", {}, st.s) : null, st.code ? h("code", {}, st.code) : null)));
+}
+const sumBy = (arr, f) => arr.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+
+// ═════════════════════════ 개요(환승역)
+PAGES.overview = {render(root) {
+  const L = D.link, F = D.flags, p = D.period;
+  const g1 = UP.filter(r => r.grade === 1);
+  const esTop = UP.filter(r => r.kind === "ES")[0];
+  root.append(
+    h("p", {class: "lead"}, S.one_line),
+    figs([
+      ["승강기", num(L.n_elev), "대", `엘리베이터 ${num(L.n_ev)} · 에스컬레이터 ${num(L.n_es)}`],
+      ["공단 제원과 연결", num(L.n_linked), "대", `전체의 ${pct(L.n_linked, L.n_elev)}. kesa_no 외래키`, true],
+      ["매시 상태 스냅샷", num(p.n_snapshots), "회", `${fmtTs(p.first_at, "md")} ~ ${fmtTs(p.last_at, "md")}`],
+      ["직접 만든 고장 이력", num(F.n_all), "건", `횟수에 쓰는 것 ${num(F.use_for_count)}건(${num(F.n_unit_counted)}대)`],
+      ["1등급 기기", num(g1.length), "대", g1.length ? `${[...new Set(g1.map(r => r.complex_nm))].join(", ")} 엘리베이터` : null, true],
+    ]),
+    h("div", {class: "why"}, h("h4", {}, "겉보기엔 공공데이터를 이어 붙인 것 같지만"),
+      h("p", {}, `서울교통공사 가동현황의 승강기 ${num(L.n_elev)}대를 한국승강기안전공단(이하 공단) 제원 ${num(L.n_spec)}대와 공단 고유번호 kesa_no로 1:1 연결하고(${num(L.n_linked)}대, elevator.kesa_no 외래키 + UNIQUE), 공단 원본에서 반복되던 업체·제조사는 3NF로 떼어 냈다. 역·역사·승하차·고령인구도 키로 맞춰 외래키와 뷰의 조인으로 묶었다. 그래서 '고장 1건 → 그 기기의 제원·업체 → 그 시각 그 역의 이용객'을 조인으로 따라갈 수 있다. 자세한 연결은 DB 구현 노선의 '데이터 연결'에 있다.`)),
+    h("h2", {}, "공개된 자료만으로는 고장의 무게를 알 수 없다"),
+    h("div", {class: "grid2"},
+      h("div", {}, h("div", {class: "tbl"}, h("table", {class: "compare"}, h("thead", {}, h("tr", {}, h("th", {}, "공개된 것"), h("th", {}, "공개되지 않은 것(이 DB가 만든 것)"))),
+        h("tbody", {}, S.public_vs_not.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, b))))))),
+      h("div", {}, why("그래서 DB를 만들었다", S.why_db), why("왜 승강기 1대 단위인가", S.why_unit))),
+    h("h2", {}, `질문 세 개를 한 사슬로: ${S.message}`),
+    h("div", {class: "qchain"}, S.questions.map(([q, title, what, view], i) => h("div", {},
+      h("span", {class: "q"}, q), h("h3", {}, title), h("p", {}, what), h("p", {}, "뷰 ", h("code", {}, view)),
+      h("div", {class: "ans"}, [
+        `고장 ${num(F.n_all)}건 중 ${num(F.use_for_count)}건을 ${num(F.n_unit_counted)}대의 횟수로 셌다`,
+        `피해 추정에 쓴 고장 ${D.flags.impact_used.map(r => `${r.kind} ${num(r.n_timing)}건`).join(", ")}`,
+        `EV 1등급 ${g1.length}대${esTop ? `, ES 1위 ${esTop.elevator_nm.split("-").pop()}(${esTop.n_outage}회)` : ""}`][i])))),
+    h("h2", {}, "데이터가 지나가는 길"),
+    strip(S.flow.map(([t, s_, code], i) => ({t: `${i + 1}. ${t}`, s: s_, code, big: i === 3}))),
+    cap(`원본 폴더는 고치지 않고 가공은 항상 원본을 다시 읽어서 한다. 그래서 언제든 같은 DB를 다시 만들 수 있다. 결과: 테이블 ${D.db_tables.length}개, 뷰 ${D.db_views.length}개.`),
+    h("h2", {}, "두 노선으로 둘러보기"),
+    h("div", {class: "routes2"},
+      h("button", {type: "button", style: "--c:var(--sv)", onclick: () => go("rider")}, h("b", {}, "서비스 노선 →"),
+        h("span", {}, "이 DB로 할 수 있는 일: 교통약자에게 역의 승강기 상태를, 역 관리자에게 기기별 정비 우선순위와 고장 이력을 보여 준다")),
+      h("button", {type: "button", style: "--c:var(--db)", onclick: () => go("link")}, h("b", {}, "DB 구현 노선 →"),
+        h("span", {}, `흩어진 공공데이터 ${S.sources.length}종을 키로 잇고(데이터 연결), 정규화해 저장하고(스키마), 고장 기록을 정제해(R1~R6) 뷰로 질문에 답한 과정과 결과`))),
+    h("h2", {}, "지금 모양이 되기까지"),
+    strip(S.timeline.map(([d, t, s_]) => ({t: `${d} ${t}`, s: s_})), "var(--ink)"),
+    src(S.src.overview));
+}};
+
+// ───────────────────────── 차트(SVG, 마우스를 올리면 <title> 설명)
+const SLOTS_LABEL = s_ => s_ === 5 ? "06시 이전" : s_ === 24 ? "24시 이후" : `${p2(s_)}시`;
+const hourSlotOf = d => { const hh = d.getHours(); return hh === 0 ? 24 : hh < 6 ? 5 : hh; };
+const dayTypeOf = d => (d.getDay() === 0 || d.getDay() === 6) ? "주말" : "평일";
+
+// 세로 쌓은 막대: cats, series=[{name, color, values}]
 function stackedBars({cats, series, yTitle, mark, tipFn, height = 300}) {
   const W = 960, H = height, L = 64, R = 12, Tp = 24, B = 40, pw = W - L - R, ph = H - Tp - B;
   const tot = cats.map((_, i) => series.reduce((a, sr) => a + (sr.values[i] || 0), 0));
   const ymax = niceMax(Math.max(...tot)), bw = pw / cats.length, y = v => Tp + ph - v / ymax * ph;
-  const g = s("svg", {class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": yTitle});
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": yTitle});
   for (let k = 0; k <= 4; k++) { const v = ymax * k / 4; g.append(s("line", {class: "ax", x1: L, x2: W - R, y1: y(v), y2: y(v)}), s("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end", class: "mut"}, num(v))); }
   g.append(s("text", {x: 14, y: Tp + ph / 2, transform: `rotate(-90 14 ${Tp + ph / 2})`, "text-anchor": "middle", class: "mut"}, yTitle));
   const every = Math.ceil(cats.length / 14);
   cats.forEach((c, i) => {
     let acc = 0; const x = L + i * bw + bw * 0.12, w = bw * 0.76;
-    series.forEach(sr => { const v = sr.values[i] || 0; if (v <= 0) return; g.append(s("rect", {x, y: y(acc + v), width: w, height: Math.max(0, y(acc) - y(acc + v)), rx: 3, style: `fill:${sr.color};stroke:var(--bg);stroke-width:1.5`}, tip(tipFn ? tipFn(i, sr) : `${c} · ${sr.name}: ${num(v)}`))); acc += v; });
+    series.forEach(sr => { const v = sr.values[i] || 0; if (v <= 0) return; g.append(s("rect", {x, y: y(acc + v), width: w, height: Math.max(0, y(acc) - y(acc + v)), rx: 3, style: `fill:${sr.color};stroke:var(--bg);stroke-width:2`}, tip(tipFn ? tipFn(i, sr) : `${c} · ${sr.name}: ${num(v)}`))); acc += v; });
     if (i % every === 0) g.append(s("text", {x: L + i * bw + bw / 2, y: H - B + 18, "text-anchor": "middle"}, c));
-    if (mark === i) g.append(s("text", {x: L + i * bw + bw / 2, y: y(tot[i]) - 8, "text-anchor": "middle", "font-weight": "bold"}, "▼ 지금"));
+    if (mark === i) g.append(s("text", {x: L + i * bw + bw / 2, y: y(tot[i]) - 8, "text-anchor": "middle", "font-weight": "bold", class: "halo"}, "▼ 마지막 수집 시각"));
   });
   return g;
 }
-
-// 가로 막대: 위에서부터 값이 큰 순
-function hbars({labels, values, color, xTitle, tips}) {
-  const n = labels.length, W = 960, L = 170, R = 60, Tp = 8, rowH = 26, B = 36, H = Tp + rowH * n + B, pw = W - L - R;
-  const xmax = niceMax(Math.max(...values)), x = v => L + v / xmax * pw;
-  const g = s("svg", {class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": xTitle});
-  for (let k = 0; k <= 4; k++) { const v = xmax * k / 4; g.append(s("line", {class: "ax", x1: x(v), x2: x(v), y1: Tp, y2: Tp + rowH * n}), s("text", {x: x(v), y: Tp + rowH * n + 16, "text-anchor": "middle", class: "mut"}, num(v))); }
-  g.append(s("text", {x: L + pw / 2, y: H - 4, "text-anchor": "middle", class: "mut"}, xTitle));
-  labels.forEach((lb, i) => {
-    const yy = Tp + i * rowH;
-    g.append(s("text", {x: L - 8, y: yy + rowH / 2 + 4, "text-anchor": "end"}, lb),
-      s("rect", {x: L, y: yy + 4, width: Math.max(0, x(values[i]) - L), height: rowH - 8, rx: 3, style: `fill:${color}`}, tip(tips[i])),
-      s("text", {x: x(values[i]) + 5, y: yy + rowH / 2 + 4, class: "mut"}, num(values[i], 1)));
-  });
-  return g;
-}
-
 // 꺾은선: series=[{name, color, values}]
 function lines({cats, series, yTitle, tipFn}) {
-  const W = 960, H = 300, L = 64, R = 16, Tp = 16, B = 40, pw = W - L - R, ph = H - Tp - B;
+  const W = 960, H = 300, L = 64, R = 70, Tp = 16, B = 40, pw = W - L - R, ph = H - Tp - B;
   const all = series.flatMap(sr => sr.values).filter(v => v != null);
   const ymax = niceMax(Math.max(...all)), step = pw / cats.length, x = i => L + step * (i + 0.5), y = v => Tp + ph - v / ymax * ph;
-  const g = s("svg", {class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": yTitle});
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": yTitle});
   for (let k = 0; k <= 4; k++) { const v = ymax * k / 4; g.append(s("line", {class: "ax", x1: L, x2: W - R, y1: y(v), y2: y(v)}), s("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end", class: "mut"}, num(v, 1))); }
   g.append(s("text", {x: 14, y: Tp + ph / 2, transform: `rotate(-90 14 ${Tp + ph / 2})`, "text-anchor": "middle", class: "mut"}, yTitle));
   const every = Math.ceil(cats.length / 14);
@@ -209,23 +434,23 @@ function lines({cats, series, yTitle, tipFn}) {
   series.forEach(sr => {
     const pts = sr.values.map((v, i) => v == null ? null : [x(i), y(v)]).filter(Boolean);
     g.append(s("polyline", {points: pts.map(p => p.join(",")).join(" "), style: `fill:none;stroke:${sr.color};stroke-width:2`}));
-    sr.values.forEach((v, i) => { if (v != null) g.append(s("circle", {cx: x(i), cy: y(v), r: 4.5, style: `fill:${sr.color}`}, tip(tipFn(i, sr)))); });
+    sr.values.forEach((v, i) => { if (v != null) g.append(s("circle", {cx: x(i), cy: y(v), r: 4.5, style: `fill:${sr.color};stroke:var(--bg);stroke-width:2`}, tip(tipFn(i, sr)))); });
+    const last = pts[pts.length - 1]; if (last) g.append(s("text", {x: last[0] + 10, y: last[1] + 4, class: "halo", "font-weight": "bold"}, sr.name));
   });
   return g;
 }
-
-// 칸 색 지도: xs × ys, cell(x, y) → {v(색), label(글자), tip}
+// 칸 색 지도: xs × ys, cell(x, y) → {v(색), label(글자), tip}. 한 색상(주황) 연함 → 진함
 function heatmap({xs, ys, cell, xTitle}) {
-  const W = 960, L = 190, R = 12, Tp = 8, rowH = 28, B = 40, H = Tp + rowH * ys.length + B, cw = (W - L - R) / xs.length;
+  const W = 960, L = 200, R = 12, Tp = 8, rowH = 30, B = 40, H = Tp + rowH * ys.length + B, cw = (W - L - R) / xs.length;
   const vals = ys.flatMap(yv => xs.map(xv => cell(xv, yv)?.v)).filter(v => v != null), vmax = Math.max(...vals, 0.0001);
-  const lo = [255, 245, 235], hi = [166, 54, 3];  // 주황 계열(연함 → 진함)
+  const lo = [255, 245, 235], hi = [166, 54, 3];
   const col = t => `rgb(${lo.map((c, i) => Math.round(c + (hi[i] - c) * t)).join(",")})`;
-  const g = s("svg", {class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": xTitle});
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": xTitle});
   ys.forEach((yv, j) => {
     g.append(s("text", {x: L - 8, y: Tp + j * rowH + rowH / 2 + 4, "text-anchor": "end"}, yv));
     xs.forEach((xv, i) => {
       const c = cell(xv, yv); if (!c) return; const t = c.v / vmax;
-      g.append(s("rect", {x: L + i * cw + 1, y: Tp + j * rowH + 1, width: cw - 2, height: rowH - 2, style: `fill:${col(t)}`}, tip(c.tip)),
+      g.append(s("rect", {x: L + i * cw + 1, y: Tp + j * rowH + 1, width: cw - 2, height: rowH - 2, rx: 3, style: `fill:${col(t)}`}, tip(c.tip)),
         s("text", {x: L + i * cw + cw / 2, y: Tp + j * rowH + rowH / 2 + 4, "text-anchor": "middle", style: `fill:${t > 0.55 ? "#fff" : "#0b0b0b"}`}, c.label));
     });
   });
@@ -233,22 +458,44 @@ function heatmap({xs, ys, cell, xTitle}) {
   g.append(s("text", {x: L + (W - L - R) / 2, y: H - 4, "text-anchor": "middle", class: "mut"}, xTitle));
   return {svg: g, vmax, col};
 }
+// 산점도: pts=[{x, y, c(색), tip}], 축 제목
+function scatter({pts, xTitle, yTitle, xTicks, yTicks, jx = 0, jy = 0.12}) {
+  const W = 960, H = 420, L = 70, R = 20, Tp = 16, B = 48, pw = W - L - R, ph = H - Tp - B;
+  const xmax = Math.max(...pts.map(p => p.x)) * 1.04 || 1, ymax = Math.max(...pts.map(p => p.y)) * 1.06 || 1;
+  const x = v => L + v / xmax * pw, y = v => Tp + ph - v / ymax * ph;
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${xTitle} × ${yTitle}`});
+  yTicks.filter(t => t.v <= ymax).forEach(t => g.append(s("line", {class: "ax", x1: L, x2: W - R, y1: y(t.v), y2: y(t.v)}), s("text", {x: L - 8, y: y(t.v) + 4, "text-anchor": "end", class: "mut"}, t.l)));
+  xTicks.filter(t => t.v <= xmax).forEach(t => g.append(s("line", {class: "ax", x1: x(t.v), x2: x(t.v), y1: Tp, y2: Tp + ph}), s("text", {x: x(t.v), y: Tp + ph + 18, "text-anchor": "middle", class: "mut"}, t.l)));
+  g.append(s("text", {x: L + pw / 2, y: H - 6, "text-anchor": "middle", class: "mut"}, xTitle),
+    s("text", {x: 16, y: Tp + ph / 2, transform: `rotate(-90 16 ${Tp + ph / 2})`, "text-anchor": "middle", class: "mut"}, yTitle));
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
+  pts.forEach(p => g.append(s("circle", {cx: x(p.x + rnd() * jx), cy: y(p.y + rnd() * jy), r: 4, style: `fill:${p.c};fill-opacity:.6;stroke:var(--bg);stroke-width:1`}, tip(p.tip))));
+  return g;
+}
 
-// ───────────────────────── 화면 상태(화면을 오가도 선택 유지)
-const ST = {view: "교통약자", q: "", pick: null, line: null, station: null, riderDay: dayTypeOf(NOW),
-  mgrDay: dayTypeOf(NOW), mgrSlot: hourSlotOf(NOW), histCid: null, upKind: "전체", upGrades: null, upComplex: ""};
+// ═════════════════════════ 서비스 1: 교통약자
+const BY = {profile: groupBy(D.profile, "complex_id"), elevators: groupBy(D.elevators, "complex_id"),
+  closures: groupBy(D.closures, "complex_id"), history: groupBy(D.history, "complex_id"), hist_unit: groupBy(D.history, "elevator_no")};
+const COMPLEX_NM = Object.fromEntries(D.stations.map(r => [r.complex_id, r.complex_nm]));
+const ST = {q: "", pick: null, line: null, station: null, riderDay: dayTypeOf(NOW), mgrDay: dayTypeOf(NOW), mgrSlot: hourSlotOf(NOW),
+  histCid: null, histFilter: "전체", upKind: "전체", upGrades: null, upComplex: "", unit: 406};
+const statusCell = s_ => s_ === "사용가능" ? tag("사용가능", "ok") : tag(`멈춤 · ${s_}`, "err");
+const startLabel = k => k === 0 ? "모름(처음 확인 때 이미 멈춤·공백 직후)" : "확인";
+const yesNo = v => v === 1 ? "예" : v === 0 ? "아니오" : "-";
+const shortNm = nm => String(nm ?? "").replace(/^[^)]*\)/, "").trim();
 
-// ───────────────────────── 화면 1: 교통약자
-function pageRider(root) {
-  root.append(h("div", {class: "sub"}, "역을 고르면 승강기 상태, 폐쇄 출입구, 시간대별 혼잡 정도를 보여 줍니다"));
+PAGES.rider = {render(root) {
+  root.append(h("p", {class: "lead"}, "역을 고르면 그 역의 승강기 상태, 폐쇄된 출입구, 시간대별로 노인 이동이 얼마나 몰리는지 보여 준다. 엘리베이터가 멈추면 계단을 못 쓰는 사람의 길이 끊기므로 멈춘 기기를 맨 위에 둔다."));
   const pick = h("div"), out = h("div");
-  const q = h("input", {type: "text", placeholder: "예: 충무로", value: ST.q, "aria-label": "역 이름으로 찾기",
+  const q = h("input", {type: "text", id: "rider-q", placeholder: "예: 충무로", value: ST.q, "aria-label": "역 이름으로 찾기",
     oninput: e => { ST.q = e.target.value; ST.pick = null; drawPick(); }});
-  root.append(h("div", {class: "row"}, h("label", {}, "역 이름으로 찾기", q)), pick, out);
-
+  root.append(h("div", {class: "row"}, h("label", {for: "rider-q"}, "역 이름으로 찾기", q)), pick, out,
+    why("서비스 범위를 이렇게 정한 이유", ["실시간 길 안내는 또타지하철 앱과 겹치므로 넓히지 않았다. 이 화면은 DB에 쌓은 이력과 이용 패턴을 함께 보여 주는 데 집중한다.",
+      `승강기 상태는 마지막 수집 시각(${fmtTs(D.period.last_at, "kr")}) 기준이다. 수집은 12/6에 끝냈다.`]),
+    src(S.src.service));
   function radioDay() {
     return h("label", {}, "요일", h("div", {class: "radio", role: "radiogroup"}, ["평일", "주말"].map(d => h("label", {},
-      h("input", {type: "radio", name: "riderDay", value: d, ...(ST.riderDay === d ? {checked: ""} : {}), onchange: () => { ST.riderDay = d; drawOut(); }}), d))));
+      h("input", {type: "radio", name: "riderDay", value: d, checked: ST.riderDay === d, onchange: () => { ST.riderDay = d; drawOut(); }}), d))));
   }
   function drawPick() {
     const qq = ST.q.trim(), sts = D.stations;
@@ -258,19 +505,18 @@ function pageRider(root) {
     const row = h("div", {class: "row"});
     if (cand.length) {
       if (ST.pick == null || ST.pick >= cand.length) ST.pick = 0;
-      row.append(h("label", {}, `검색 결과 ${cand.length}곳`, h("select", {onchange: e => { ST.pick = +e.target.value; drawOut(); }},
-        cand.map((r, i) => h("option", {value: i, ...(i === ST.pick ? {selected: ""} : {})}, `${r.station_nm} (${r.line_no}호선)`)))),
-        h("label", {}, h("span", {}, "호선별로 고르려면 검색어를 지우세요.")));
+      row.append(h("label", {}, `검색 결과 ${cand.length}곳`, h("select", {id: "rider-cand", onchange: e => { ST.pick = +e.target.value; drawOut(); }},
+        cand.map((r, i) => h("option", {value: i, selected: i === ST.pick}, `${r.station_nm} (${r.line_no}호선)`)))));
       ST.cur = () => cand[ST.pick];
     } else {
-      const lines_ = [...new Set(sts.map(r => r.line_no))].sort((a, b) => a - b);
-      if (!lines_.includes(ST.line)) ST.line = lines_[0];
+      const ls = [...new Set(sts.map(r => r.line_no))].sort((a, b) => a - b);
+      if (!ls.includes(ST.line)) ST.line = 2;
       const opts = sts.filter(r => r.line_no === ST.line);
-      if (!opts.some(r => r.station_nm === ST.station)) ST.station = opts[0].station_nm;
-      row.append(h("label", {}, "호선", h("select", {onchange: e => { ST.line = +e.target.value; drawPick(); }},
-        lines_.map(l => h("option", {value: l, ...(l === ST.line ? {selected: ""} : {})}, `${l}호선`)))),
-        h("label", {}, "역", h("select", {onchange: e => { ST.station = e.target.value; drawOut(); }},
-          opts.map(r => h("option", {value: r.station_nm, ...(r.station_nm === ST.station ? {selected: ""} : {})}, r.station_nm)))));
+      if (!opts.some(r => r.station_nm === ST.station)) ST.station = ST.line === 2 && opts.some(r => r.station_nm === "홍대입구") ? "홍대입구" : opts[0].station_nm;
+      row.append(h("label", {}, "호선", h("select", {id: "rider-line", onchange: e => { ST.line = +e.target.value; drawPick(); }},
+        ls.map(l => h("option", {value: l, selected: l === ST.line}, `${l}호선`)))),
+        h("label", {}, "역", h("select", {id: "rider-station", onchange: e => { ST.station = e.target.value; drawOut(); }},
+          opts.map(r => h("option", {value: r.station_nm, selected: r.station_nm === ST.station}, r.station_nm)))));
       ST.cur = () => sts.find(r => r.line_no === ST.line && r.station_nm === ST.station);
     }
     row.append(radioDay());
@@ -283,267 +529,516 @@ function pageRider(root) {
     const lineNos = [...new Set(D.stations.filter(r => r.complex_id === cid).map(r => r.line_no))].sort((a, b) => a - b);
     const ev = BY.elevators[cid] || [], cl = BY.closures[cid] || [], prof = BY.profile[cid] || [];
     const slot = hourSlotOf(NOW), cur = prof.find(p => p.day_type === day && p.hour_slot === slot);
-    const k = [h("h2", {}, `${row.complex_nm} 역사 · ${lineNos.map(l => `${l}호선`).join(", ")}`),
-      cap(`승강기 상태는 ${fmtTs(D.period.last_at, "kr")} 수집 기준(이 파일을 만든 시점의 마지막 수집). 환승역은 호선별 승강기를 함께 보여 줍니다.`)];
+    const k = [h("h2", {}, `${row.complex_nm} `, lineNos.map(lineBadge))];
     const items = [["EV", "엘리베이터"], ["ES", "에스컬레이터"]].map(([kd, lb]) => {
       const n = ev.filter(e => e.kind === kd).length, ok = ev.filter(e => e.kind === kd && e.status_now === "사용가능").length;
-      return [`${lb} 사용가능`, `${ok} / ${n}대`, null, ok < n ? `⛔ ${n - ok}대 멈춤` : null];
+      return [`${lb} 사용가능`, `${ok} / ${n}`, "대", ok < n ? `${n - ok}대 멈춤` : "모두 사용가능", ok < n];
     });
-    items.push(["폐쇄 출입구", `${cl.length}곳`]);
-    items.push([`지금(${slotLabel(slot)}) 평소 노인 이동`, cur?.avg_senior == null ? "-" : `${num(cur.avg_senior)}회`, `2025년 ${day} 같은 시간대 하루 평균. ${MOVES}.`]);
-    k.push(metrics(items));
-    if (!ev.length) k.push(alertBox("info", "이 역사에는 등록된 승강기(엘리베이터·에스컬레이터) 정보가 없습니다. 이동이 어려우면 역 직원 호출을 이용하세요."));
+    items.push(["폐쇄 출입구", String(cl.length), "곳", cl.length ? "대체 경로를 아래에 안내" : "없음", cl.length > 0]);
+    items.push([`${SLOTS_LABEL(slot)} 평소 노인 이동`, cur?.avg_senior == null ? "-" : num(cur.avg_senior), "회", `2025년 ${day} 같은 시간대 하루 평균. ${MOVES}.`]);
+    k.push(figs(items));
+    if (!ev.length) k.push(alertBox("info", "이 역사에는 등록된 승강기 정보가 없습니다. 이동이 어려우면 역 직원 호출을 이용하세요."));
     const down = ev.filter(e => e.status_now !== "사용가능");
-    if (down.length) k.push(alertBox("error", `<h4>⛔ 지금 멈춘 승강기 ${down.length}대</h4>다른 승강기나 출입구를 이용하세요.<ul>` + down.map(r => {
+    if (down.length) k.push(alertBox("error", `<h4>멈춘 승강기 ${down.length}대</h4>다른 승강기나 출입구를 이용하세요.<ul>` + down.map(r => {
       const since = r.down_start_known === 0 ? `${fmtTs(r.down_since)} 이전부터(처음 확인 때 이미 멈춤·공백 직후)` : `${fmtTs(r.down_since)}부터`;
-      const where = [r.location, r.section].filter(Boolean).join(" · ");
-      return `<li><b>${esc(KIND[r.kind] || r.kind)}</b> ${r.line_no}호선 ${esc(where)} (${esc(r.status_now)}, ${since})</li>`;
+      return `<li><b>${esc(KIND[r.kind])}</b> ${r.line_no}호선 ${esc([r.location, r.section].filter(Boolean).join(" · "))} (${esc(r.status_now)}, ${since})</li>`;
     }).join("") + "</ul>"));
-    if (cl.length) k.push(alertBox("warn", `<h4>🚧 폐쇄된 출입구 ${cl.length}곳</h4><ul>` + cl.map(r =>
+    if (cl.length) k.push(alertBox("warn", `<h4>폐쇄된 출입구 ${cl.length}곳</h4><ul>` + cl.map(r =>
       `<li><b>${esc(r.place)}</b> 폐쇄${r.end_date ? "~" + fmtTs(r.end_date, "md") : ""} → 대체 경로: <b>${esc(r.detour || "안내 없음(역 직원에게 문의)")}</b></li>`).join("") + "</ul>"));
-    if (ev.length && !down.length && !cl.length) k.push(alertBox("ok", "✅ 지금 멈춘 승강기와 폐쇄된 출입구가 없습니다."));
-    if (ev.length) {
-      k.push(h("h4", {}, "승강기 목록"), table([["상태", r => statusLabel(r.status_now)], ["종류", r => KIND[r.kind]], ["호선", r => r.line_no, true],
-        ["위치", r => r.location], ["구간", r => r.section], ["이름", r => r.elevator_nm]], ev, 400));
-    }
-    if (cl.length) {
-      k.push(h("h4", {}, "출입구 임시폐쇄"), table([["역", r => r.station_nm], ["호선", r => r.line_no, true], ["폐쇄 장소", r => r.place],
-        ["시작일", r => r.start_date], ["종료일", r => r.end_date], ["사유", r => r.reason], ["대체 경로", r => r.detour]], cl));
-    }
-    k.push(h("h4", {}, `시간대별 평소 이동(${day}, 2025년 평균)`));
+    if (ev.length && !down.length && !cl.length) k.push(alertBox("ok", "멈춘 승강기와 폐쇄된 출입구가 없습니다."));
+    k.push(h("h3", {}, `시간대별 평소 이동(${day}, 2025년 하루 평균)`));
     const dp = prof.filter(p => p.day_type === day).sort((a, b) => a.hour_slot - b.hour_slot);
-    if (!dp.length) {
-      k.push(alertBox("info", "이 역사의 2025년 승하차 기록이 없어 시간대별 혼잡 정도를 보여 드릴 수 없습니다."));
-    } else {
+    if (!dp.length) k.push(alertBox("info", "이 역사의 2025년 승하차 기록이 없어 시간대별 혼잡 정도를 보여 드릴 수 없습니다."));
+    else {
       const sen = dp.map(p => Math.round(p.avg_senior || 0)), oth = dp.map(p => Math.max(0, Math.round((p.avg_all || 0) - (p.avg_senior || 0))));
-      const cats = dp.map(p => slotLabel(p.hour_slot)), mi = dp.findIndex(p => p.hour_slot === slot);
-      k.push(legend([["노인", "var(--senior)"], ["그 외", "var(--others)"]]), stackedBars({cats, yTitle: "하루 평균 이동 횟수(승차+하차)", mark: mi >= 0 ? mi : null,
+      const cats = dp.map(p => SLOTS_LABEL(p.hour_slot)), mi = dp.findIndex(p => p.hour_slot === slot);
+      k.push(legend([["노인", "var(--senior)"], ["그 외", "var(--others)"]]), chart(stackedBars({cats, yTitle: "하루 평균 이동 횟수(승차+하차)", mark: mi >= 0 ? mi : null,
         series: [{name: "노인", color: "var(--senior)", values: sen}, {name: "그 외", color: "var(--others)", values: oth}],
-        tipFn: (i, sr) => `${cats[i]} · ${sr.name}: 평균 ${num(sr.values[i])}회 · 노인 비중 ${num(dp[i].senior_pct, 1)}%`}));
-      k.push(cap(`파란색 계열이 노인, 회색이 그 외 이동입니다. 막대 값은 ${MOVES}.`));
+        tipFn: (i, sr) => `${cats[i]} · ${sr.name}: 평균 ${num(sr.values[i])}회 · 노인 비중 ${num(dp[i].senior_pct, 1)}%`})));
       const quiet = dp.filter(p => p.hour_slot >= 9 && p.hour_slot <= 18).sort((a, b) => a.avg_all - b.avg_all).slice(0, 3);
-      if (quiet.length) k.push(alertBox("info", "🕘 낮 시간대 중 덜 붐비는 때: <b>" + quiet.map(p => slotLabel(p.hour_slot)).join(", ") + "</b>"));
+      k.push(cap(`막대 값은 ${MOVES}.` + (quiet.length ? ` 낮 시간대 중 덜 붐비는 때: ${quiet.map(p => SLOTS_LABEL(p.hour_slot)).join(", ")}.` : "")));
+    }
+    if (ev.length) {
+      k.push(h("h3", {}, "승강기 목록"), table([["상태", r => r.status_now, false, v => statusCell(v)], ["종류", r => KIND[r.kind]], ["호선", r => r.line_no, false, v => lineBadge(v)],
+        ["위치", r => r.location], ["구간", r => r.section], ["정비 등급", r => UP_BY[r.elevator_no]?.grade, false, v => v == null ? "-" : `${v}등급`], ["이름", r => shortNm(r.elevator_nm)]], ev, 360));
     }
     out.replaceChildren(...k);
   }
   drawPick();
-}
+}};
 
-// ───────────────────────── 화면 2: 역 관리자
-function pageManager(root) {
-  root.append(h("div", {class: "sub"}, "비가동 승강기 영향과 우선 관리 역사"));
-  const ctl = h("div", {class: "row"}), out = h("div");
-  const slotLb = h("span", {}, `기준 시간대: ${slotLabel(ST.mgrSlot)}`);
-  ctl.append(
-    h("label", {}, "기준 요일", h("div", {class: "radio", role: "radiogroup"}, ["평일", "주말"].map(d => h("label", {},
-      h("input", {type: "radio", name: "mgrDay", value: d, ...(ST.mgrDay === d ? {checked: ""} : {}), onchange: () => { ST.mgrDay = d; draw(); }}), d)))),
-    h("label", {}, slotLb, h("input", {type: "range", min: 5, max: 24, step: 1, value: ST.mgrSlot, "aria-label": "기준 시간대",
-      oninput: e => { ST.mgrSlot = +e.target.value; slotLb.textContent = `기준 시간대: ${slotLabel(ST.mgrSlot)}`; draw(); }})));
-  root.append(ctl, out);
-  const rest = h("div");
-  root.append(rest);
-  drawRest(rest);
-
-  function draw() {
-    const day = ST.mgrDay, slot = ST.mgrSlot, summ = D.summary, p = D.period;
-    const prof = Object.fromEntries(D.profile.filter(r => r.day_type === day && r.hour_slot === slot).map(r => [r.complex_id, r.avg_senior]));
-    const dn = D.elevators.filter(e => e.status_now !== "사용가능").map(e => ({...e, complex_nm: COMPLEX_NM[e.complex_id], senior: prof[e.complex_id] ?? null}))
-      .sort((a, b) => (b.kind === "EV") - (a.kind === "EV") || (b.senior ?? -1) - (a.senior ?? -1));
-    const nEv = dn.filter(e => e.kind === "EV").length, hours = hoursSince(parseTs(p.first_at), parseTs(p.last_at));
-    const k = [metrics([
-      ["지금 비가동 승강기", `${dn.length}대`, `엘리베이터 ${nEv}대 · 에스컬레이터 ${dn.length - nEv}대`],
-      ["그중 엘리베이터", `${nEv}대`],
-      ["비가동이 있는 역사", `${new Set(dn.map(e => e.complex_id)).size}곳`],
-      ["시작 시각 모름(누적)", `${summ.n_unknown}건`, "처음 확인했을 때 이미 멈춰 있었거나 수집 공백 직후에 확인되어 실제 시작 시각을 모르는 비가동 구간. 통계·추이·누적에서 뺀다."],
-      ["승강기 수집 기간", hours == null ? "-" : `${num(hours)}시간`, `매시 스냅샷 ${p.n_snapshots}회`],
-    ]), cap(`비가동 구간 ${summ.n_all}건 중 시작 시각을 아는 ${summ.n_known}건만 통계(추이·누적·영향 추정)에 씁니다. 모르는 ${summ.n_unknown}건은 처음 확인했을 때 이미 멈춰 있었거나 수집 공백 직후에 확인된 것으로, 지속 시간이 실제보다 짧게(하한값) 잡혀 통계에 넣으면 편향됩니다. 현재 상태(지금 비가동)에는 모두 포함합니다.`),
-    sec(`① 지금 비가동인 승강기 — ${day} ${slotLabel(slot)} 역사 평균 노인 이동 순`)];
-    if (!dn.length) k.push(alertBox("ok", "✅ 지금 비가동인 승강기가 없습니다."));
-    else {
-      const cols = [["역사", r => r.complex_nm], ["종류", r => KIND[r.kind]], ["위치", r => r.location], ["승강기", r => r.elevator_nm],
-        ["비가동 확인 시각", r => r.down_since], ["시작 시각", r => startLabel(r.down_start_known)], ["지속(시간)", r => r.down_hours, true],
-        ["해당 시간대 역사 노인 이동(회)", r => r.senior == null ? null : Math.round(r.senior), true, v => num(v)]];
-      k.push(table(cols, dn, 320), cap("노인 이동은 2025년 같은 요일구분·시간대의 역사 전체 평균(승차+하차)으로, 이 승강기를 실제로 이용한 인원이 아니라 영향 규모를 비교하는 추정치입니다. 시작 시각이 '모름'인 구간의 지속 시간은 하한값입니다."),
-        csvButton(cols, dn, "지금_비가동_승강기"));
-    }
-    out.replaceChildren(...k);
+// ═════════════════════════ 서비스 2: 역 관리자(기기 단위)
+PAGES.manager = {render(root) {
+  const cut = D.ev_cut, g1 = UP.filter(r => r.grade === 1);
+  root.append(h("p", {class: "lead"}, "관리자가 내리는 결정은 '어느 승강기부터 고칠지'다. 그래서 이 화면은 승강기 1대 단위로, 지금 멈춘 기기, 정비 우선순위, 기기별 고장 이력을 차례로 보여 준다."),
+    figs([
+      ["지금 멈춘 승강기", num(D.elevators.filter(e => e.status_now !== "사용가능").length), "대", `엘리베이터 ${num(D.elevators.filter(e => e.status_now !== "사용가능" && e.kind === "EV").length)}대`, true],
+      ["1등급 기기", num(g1.length), "대", "무장애 경로가 끊긴 역사의 엘리베이터, 또는 대체 엘리베이터 없이 고장"],
+      ["2등급 이상", num(UP.filter(r => r.grade <= 2).length), "대", "고장 3회 이상 또는 7일 넘는 장기 보수 포함"],
+      ["대체 엘리베이터 없음", num(UP.filter(r => r.kind === "EV" && r.n_alt === 0).length), "대", "같은 역사에 다른 엘리베이터가 없는 엘리베이터"],
+    ]));
+  // ① 지금 비가동
+  const ctl = h("div", {class: "row"}), nowOut = h("div");
+  const slotLb = h("span", {}, `기준 시간대: ${SLOTS_LABEL(ST.mgrSlot)}`);
+  ctl.append(h("label", {}, "기준 요일", h("div", {class: "radio", role: "radiogroup"}, ["평일", "주말"].map(d => h("label", {},
+      h("input", {type: "radio", name: "mgrDay", value: d, checked: ST.mgrDay === d, onchange: () => { ST.mgrDay = d; drawNow(); }}), d)))),
+    h("label", {style: "min-width:260px"}, slotLb, h("input", {type: "range", id: "mgr-slot", min: 5, max: 24, step: 1, value: ST.mgrSlot, "aria-label": "기준 시간대",
+      oninput: e => { ST.mgrSlot = +e.target.value; slotLb.textContent = `기준 시간대: ${SLOTS_LABEL(ST.mgrSlot)}`; drawNow(); }})));
+  root.append(h("h2", {}, "① 지금 멈춘 승강기 — 엘리베이터 먼저, 정비 등급 순"), ctl, nowOut);
+  function drawNow() {
+    const prof = Object.fromEntries(D.profile.filter(r => r.day_type === ST.mgrDay && r.hour_slot === ST.mgrSlot).map(r => [r.complex_id, r.avg_senior]));
+    const dn = D.elevators.filter(e => e.status_now !== "사용가능").map(e => ({...e, u: UP_BY[e.elevator_no] || {}, senior: prof[e.complex_id] ?? null}))
+      .sort((a, b) => (b.kind === "EV") - (a.kind === "EV") || (a.u.grade ?? 9) - (b.u.grade ?? 9) || (b.u.impact_sum ?? 0) - (a.u.impact_sum ?? 0));
+    if (!dn.length) { nowOut.replaceChildren(alertBox("ok", "지금 멈춘 승강기가 없습니다.")); return; }
+    const cols = [["역사", r => COMPLEX_NM[r.complex_id]], ["종류", r => KIND[r.kind]], ["위치", r => r.location], ["정비 등급", r => r.u.grade, false, v => v == null ? "-" : `${v}등급`],
+      ["멈춘 시각", r => r.down_since, false, v => fmtTs(v)], ["시작 시각", r => startLabel(r.down_start_known)], ["멈춘 지(시간)", r => r.down_hours, true],
+      ["피해 추정(이동 횟수)", r => r.u.impact_sum, true, v => num(v)], [`${ST.mgrDay} ${SLOTS_LABEL(ST.mgrSlot)} 역사 노인 이동(회)`, r => r.senior == null ? null : Math.round(r.senior), true, v => num(v)]];
+    nowOut.replaceChildren(table(cols, dn, 340),
+      cap("누적 피해 추정은 v_unit_impact가 계산한 값(엘리베이터는 2026 고령 이용 추정, 에스컬레이터는 2026 전체 이용 추정)의 수집 기간 합이다. 오른쪽 열은 고른 요일·시간대의 2025년 역사 평균 노인 이동(승차+하차)으로, 이 기기를 실제로 이용한 인원이 아니라 지금 멈춘 기기의 영향을 비교하기 위한 참고값이다. 시작 시각이 '모름'이면 멈춘 시간은 하한값이다."),
+      csvButton(cols, dn, "지금_멈춘_승강기"));
   }
-  draw();
-}
-
-function drawRest(root) {
-  const summ = D.summary, k = [];
-  // ② 영향 규모 추정
-  k.push(sec("② 역사별 비가동 영향 규모(노출) 추정 — 시작 시각을 아는 비가동만"));
-  const ex = D.exposure;
-  if (!ex.length) k.push(alertBox("info", "시작 시각을 아는 비가동 기록이 아직 없습니다."));
-  else {
-    const top = ex.slice(0, 15);
-    k.push(hbars({labels: top.map(r => r.complex_nm), values: top.map(r => r.senior_exposed || 0), color: "var(--senior)", xTitle: "노출 추정(비가동 시간대의 노인 이동 합, 회)",
-      tips: top.map(r => `${r.complex_nm} · 노출 추정 ${num(r.senior_exposed)}회 · 비가동 ${r.n_outage}건 · 시간대 수 ${r.outage_slot_hours}`)}));
-    const cols = [["역사", r => r.complex_nm], ["비가동(건)", r => r.n_outage, true], ["그중 엘리베이터(건)", r => r.n_outage_ev, true],
-      ["비가동 시간대 수(시간)", r => r.outage_slot_hours, true], ["노출 추정(노인 이동 횟수)", r => r.senior_exposed, true, v => num(v)]];
-    k.push(table(cols, ex), cap(`추정 방법: 비가동 구간을 1시간 단위로 펼쳐, 각 시각의 요일구분·시간대에 해당하는 역사 평균 노인 이동(승차+하차)을 더했습니다. 이용 프로필은 2025년, 비가동은 2026년 자료라 시기가 다르고, 승강기별이 아니라 역사 전체 이동이므로 실제 영향 인원이 아닌 상대 비교용입니다. ${summ.n_known_gap_overlap}건은 수집 공백과 겹쳐 시각이 공백 길이만큼 부정확할 수 있습니다.`),
-      csvButton(cols, ex, "역사별_노출_추정"));
+  drawNow();
+  // ② 정비 우선순위
+  root.append(h("h2", {}, "② 정비 우선순위 — 엘리베이터와 에스컬레이터는 따로"));
+  if (cut.length) root.append(alertBox("error", `<h4>무장애 경로 단절 ${cut.length}건</h4>` + cut.map(r => `${esc(r.complex_nm)} 역사의 엘리베이터 ${r.n_ev}대가 ${fmtTs(r.cut_start)}부터 ${r.ongoing ? "지금까지" : fmtTs(r.cut_end) + "까지"} 모두 동시에 멈췄다(${num(r.hours, 1)}시간). 이 역사의 엘리베이터가 1등급이 된 이유다.`).join("<br>")));
+  const gradeTxt = r => `${r.grade}. ${r.grade_nm}`;
+  root.append(h("div", {class: "grid2"}, [["EV", 10, "고령 추정"], ["ES", 20, "전체 추정"]].map(([kd, n, who]) => {
+    const top = UP.filter(r => r.kind === kd).slice(0, n);
+    return h("div", {}, h("h3", {}, `${KIND[kd]} 상위 ${top.length}대`), table([["순서", r => top.indexOf(r) + 1, true, v => v], ["등급", r => r.grade, false, (v, r) => gradeTxt(r)], ["역사", r => r.complex_nm],
+      ["승강기", r => shortNm(r.elevator_nm)], ["고장", r => r.n_outage, true, v => num(v)], ["고장 일수", r => r.n_outage_days, true, v => num(v)],
+      [`피해(${who})`, r => r.impact_sum, true, v => num(v)]], top, 440, {sortable: false}));
+  })), cap("등급 규칙(가중치 점수 없음): " + S.grade_rules.map(([g, t]) => `${g} = ${t}`).join(" → ") + ". 같은 등급 안에서는 고장 횟수, 고장 일수, 피해 추정 순이다."));;
+  // 전체 목록
+  const grades = [...new Set(UP.map(r => r.grade))].sort((a, b) => a - b), gname = Object.fromEntries(UP.map(r => [r.grade, gradeTxt(r)]));
+  if (ST.upGrades == null) ST.upGrades = new Set(grades);
+  const ucx = [...new Map(UP.map(r => [r.complex_id, r.complex_nm]))].sort((a, b) => a[1].localeCompare(b[1], "ko"));
+  const upOut = h("div");
+  root.append(h("h3", {}, "전체 목록에서 찾기"), h("div", {class: "row"},
+    h("label", {}, "종류", h("select", {id: "up-kind", onchange: e => { ST.upKind = e.target.value; drawUp(); }}, ["전체", ...Object.values(KIND)].map(v => h("option", {value: v, selected: v === ST.upKind}, v)))),
+    h("label", {}, "역사", h("select", {id: "up-complex", onchange: e => { ST.upComplex = e.target.value; drawUp(); }}, [h("option", {value: ""}, "전체"),
+      ...ucx.map(([id, nm]) => h("option", {value: id, selected: String(id) === ST.upComplex}, nm))])),
+    h("label", {}, "등급", h("div", {class: "chk"}, grades.map(g => h("label", {}, h("input", {type: "checkbox", checked: ST.upGrades.has(g),
+      onchange: e => { e.target.checked ? ST.upGrades.add(g) : ST.upGrades.delete(g); drawUp(); }}), gname[g]))))), upOut);
+  function drawUp() {
+    const kindCode = Object.keys(KIND).find(c => KIND[c] === ST.upKind);
+    const view = UP.filter(r => ST.upGrades.has(r.grade) && (!kindCode || r.kind === kindCode) && (!ST.upComplex || String(r.complex_id) === ST.upComplex));
+    const shown = view.slice(0, 150);
+    const cols = [["순서", r => r.priority_rank, true, v => v], ["등급", r => r.grade, false, (v, r) => gradeTxt(r)], ["역사", r => r.complex_nm], ["종류", r => KIND[r.kind]], ["승강기", r => shortNm(r.elevator_nm)],
+      ["유지관리업체", r => r.maint_nm], ["설치 후(년)", r => r.age_years, true, v => num(v)], ["검사", r => r.last_result],
+      ["고장", r => r.n_outage, true, v => num(v)], ["고장 일수", r => r.n_outage_days, true, v => num(v)], ["장기 보수", r => r.n_long_term, true, v => num(v)],
+      ["지금 멈춤", r => yesNo(r.is_down_now)], ["대체 승강기", r => r.n_alt, true, v => v == null ? "모름" : num(v)], ["피해 추정", r => r.impact_sum, true, v => num(v)]];
+    upOut.replaceChildren(cap(`조건에 맞는 ${num(view.length)}대 중 상위 ${shown.length}대. 대체 승강기는 엘리베이터면 같은 역사의 다른 엘리베이터, 에스컬레이터면 같은 출입구·같은 방향의 다른 에스컬레이터 수다(설치현황과 못 이은 기기는 '모름').`),
+      table(cols, shown, 420), csvButton(cols, view, "기기_정비_우선순위"));
   }
-  // ③ 일별 추이
-  k.push(sec("③ 비가동 발생 일별 추이 — 시작 시각을 아는 비가동, 시작일 기준"));
-  const daily = D.daily;
-  if (!daily.length) k.push(alertBox("info", "시작 시각을 아는 비가동 기록이 아직 없습니다."));
-  else {
-    const days = [...new Set(daily.map(r => r.day))].sort(), get = (d, kd) => daily.find(r => r.day === d && r.kind === kd);
-    const cats = days.map(d => fmtTs(d, "md"));
-    const series = [["EV", "var(--s0)"], ["ES", "var(--s1)"]].map(([kd, c]) => ({name: KIND[kd], color: c, values: days.map(d => get(d, kd)?.n_outage || 0), kd}));
-    k.push(legend(series.map(sr => [sr.name, sr.color])), stackedBars({cats, series, yTitle: "새로 시작된 비가동(건)", height: 260,
-      tipFn: (i, sr) => `${cats[i]} · ${sr.name}: ${sr.values[i]}건 · 누적 ${num(get(days[i], sr.kd)?.hours, 1)}시간`}));
-    k.push(cap(`수집 ${days.length}일치입니다.` + (days.length < 7 ? " 아직 기간이 짧아 추세를 판단하기 이릅니다." : "") + " 수집 공백 직후 처음 관측된 비가동은 공백 동안 언제 시작했는지 정확히 모릅니다."));
-  }
-  // ④ 역사별 누적
-  k.push(sec("④ 역사별 비가동 누적 — 시작 시각을 아는 비가동만"));
-  const co = D.complex_outage;
-  if (!co.length) k.push(alertBox("info", "시작 시각을 아는 비가동 기록이 아직 없습니다."));
-  else {
-    k.push(hbars({labels: co.map(r => r.complex_nm), values: co.map(r => r.outage_hours || 0), color: "var(--accent)", xTitle: "비가동 누적(시간)",
-      tips: co.map(r => `${r.complex_nm} · 누적 ${num(r.outage_hours, 1)}시간 · ${r.n_outage}건 · 시작 모름 ${r.n_outage_unknown_start}건(제외) · 승강기 ${r.n_elevator}대`)}));
-    const cols = [["역사", r => r.complex_nm], ["승강기(대)", r => r.n_elevator, true], ["엘리베이터(대)", r => r.n_ev, true], ["에스컬레이터(대)", r => r.n_es, true],
-      ["비가동(건)", r => r.n_outage, true], ["비가동 누적(시간)", r => r.outage_hours, true], ["지금 비가동(대)", r => r.n_down_now, true],
-      ["승강기당 비가동(시간)", r => r.hours_per_elevator, true], ["시작 모름(건, 제외)", r => r.n_outage_unknown_start, true],
-      ["엘리베이터 비가동(건)", r => r.n_outage_ev, true], ["엘리베이터 비가동(시간)", r => r.outage_hours_ev, true]];
-    k.push(h("details", {}, h("summary", {}, "표로 보기"), table(cols, co)),
-      cap("매시 수집이라 1시간 단위 근사치입니다. 처음 확인 때 이미 멈춰 있었거나 수집 공백 직후에 확인된 구간은 실제 시작을 몰라 건수·시간 모두에서 뺐습니다('시작 모름' 열에 따로 표시)."),
-      csvButton(cols, co, "역사별_비가동_누적"));
-  }
-  // ⑤ 승강기 단위 이력
-  k.push(sec("⑤ 승강기별 비가동 이력"));
+  drawUp();
+  // ③ 기기별 고장 이력 + 정제 표시
+  root.append(h("h2", {}, "③ 기기별 고장 이력 — 정제 표시와 함께"));
   const cplx = Object.entries(COMPLEX_NM).map(([id, nm]) => [+id, nm]).sort((a, b) => a[1].localeCompare(b[1], "ko"));
-  if (ST.histCid == null) ST.histCid = ex.length ? ex[0].complex_id : cplx[0][0];
+  if (ST.histCid == null) ST.histCid = UP_BY[ST.unit]?.complex_id ?? cplx[0][0];
   const histOut = h("div");
-  k.push(h("div", {class: "row"}, h("label", {}, "역사 선택", h("select", {onchange: e => { ST.histCid = +e.target.value; drawHist(); }},
-    cplx.map(([id, nm]) => h("option", {value: id, ...(id === ST.histCid ? {selected: ""} : {})}, nm))))), histOut);
+  const FILTERS = {"전체": () => true, "횟수에 넣은 건": r => r.use_for_count === 1, "일괄 종료 건": r => r.f_batch_end === 1, "시각을 모르는 건": r => r.use_for_timing === 0};
+  root.append(h("div", {class: "row"}, h("label", {}, "역사", h("select", {id: "hist-complex", onchange: e => { ST.histCid = +e.target.value; drawHist(); }},
+    cplx.map(([id, nm]) => h("option", {value: id, selected: id === ST.histCid}, nm))))), histOut);
   function drawHist() {
-    const hs = BY.history[ST.histCid] || [], nm = COMPLEX_NM[ST.histCid];
-    if (!hs.length) { histOut.replaceChildren(alertBox("info", `${esc(nm)} 역사는 수집 기간 동안 비가동 기록이 없습니다.`)); return; }
-    const cols = [["승강기", r => r.elevator_nm], ["종류", r => KIND[r.kind]], ["호선", r => r.line_no, true], ["위치", r => r.location], ["상태", r => r.status],
-      ["시작", r => r.start_at], ["종료", r => r.end_at == null ? "진행 중" : fmtTs(r.end_at)], ["지속(시간)", r => r.hours, true],
-      ["시작 시각", r => startLabel(r.start_known)], ["수집 공백 겹침", r => yesNo(r.gap_overlap)]];
-    histOut.replaceChildren(table(cols, hs), cap("'시작 시각: 모름'이면 시작은 표시보다 이르고 지속 시간은 하한값입니다. '수집 공백 겹침: 예'이면 공백(PC 꺼짐 등) 동안의 변화를 관측하지 못해 시각이 부정확할 수 있습니다."),
-      csvButton(cols, hs, `승강기_비가동_이력_${nm}`));
+    const all = BY.history[ST.histCid] || [], nm = COMPLEX_NM[ST.histCid];
+    const hs = all.filter(FILTERS[ST.histFilter]);
+    const btns = h("div", {class: "btns", role: "group", "aria-label": "이력 거르기"}, Object.keys(FILTERS).map(f => h("button", {class: "btn", type: "button", "aria-pressed": ST.histFilter === f ? "true" : "false",
+      onclick: () => { ST.histFilter = f; drawHist(); }}, `${f} ${all.filter(FILTERS[f]).length}`)));
+    if (!all.length) { histOut.replaceChildren(alertBox("info", `${esc(nm)} 역사는 수집 기간 동안 고장 기록이 없습니다.`)); return; }
+    const flagTags = r => h("span", {}, r.f_pre_existing ? tag("수집 전부터", "warn") : null, " ", r.f_batch_end ? tag("일괄 종료", "warn") : null, " ", r.f_long_term ? tag("장기", "err") : null, " ",
+      r.f_start_gap || r.f_end_gap ? tag("공백 겹침", "warn") : null, " ", r.f_single_obs ? tag("1회 관측", "") : null);
+    const cols = [["승강기", r => shortNm(r.elevator_nm)], ["종류", r => KIND[r.kind]], ["상태", r => r.status], ["시작", r => r.start_at, false, v => fmtTs(v)],
+      ["종료", r => r.end_at, false, v => v == null ? "진행 중" : fmtTs(v)], ["지속(시간)", r => r.dur_h, true],
+      ["횟수", r => r.use_for_count, false, v => v ? tag("넣음", "on") : tag("뺌")], ["피해 계산", r => r.use_for_timing, false, v => v ? tag("씀", "on") : tag("안 씀")],
+      ["보수 시간", r => r.dur_bound, false, v => tag(v, v === "정확" ? "ok" : "warn")], ["정제 표시", r => r.f_batch_end + r.f_long_term, false, (v, r) => flagTags(r)]];
+    histOut.replaceChildren(btns, table(cols, hs, 420),
+      cap("고장 기록은 지우지 않고 표시만 붙인다(뷰 v_outage_flagged). 횟수에는 수집 전부터 멈춰 있던 건만 빼고, 피해 계산에는 시작 시각을 아는 건만 쓰며, 보수 시간은 '정확'만 값으로 믿는다. 자세한 규칙은 DB 구현 노선의 '고장 정제' 화면."),
+      csvButton(cols.slice(0, 9), hs, `고장_이력_${nm}`));
   }
   drawHist();
-  // ⑥ 기기 정비 우선순위
-  k.push(sec("⑥ 기기 정비 우선순위 — 승강기 1대 단위"));
-  const up = D.unit_priority, cut = D.ev_cut;
-  if (!up.length) k.push(alertBox("info", "기기 정보가 없습니다."));
-  else {
-    k.push(metrics([
-      ["1등급 기기", `${up.filter(r => r.grade === 1).length}대`, "엘리베이터 경로 단절 역사 소속, 또는 대체 엘리베이터 없이 고장·정지"],
-      ["지금 비가동", `${up.filter(r => r.is_down_now === 1).length}대`],
-      ["고장 3회 이상 또는 장기", `${up.filter(r => r.grade <= 2).length}대`, "2등급 이상(1등급 포함)"],
-      ["대체 엘리베이터 없음", `${up.filter(r => r.kind === "EV" && r.n_alt === 0).length}대`, "엘리베이터 중 같은 역사에 다른 엘리베이터가 없는 기기"],
-    ]));
-    if (cut.length) k.push(h("p", {html: "<b>무장애 경로 단절 구간</b> — 역사의 엘리베이터가 모두 동시에 비가동"}), table([["역사", r => r.complex_nm], ["엘리베이터(대)", r => r.n_ev, true],
-      ["단절 시작", r => r.cut_start], ["단절 종료", r => r.ongoing ? "진행 중" : fmtTs(r.cut_end)], ["지속(시간)", r => r.hours, true], ["시작 시각", r => startLabel(r.cut_start_known)]], cut));
-    k.push(h("p", {html: "<b>기종별 최우선 정비 목록</b> — 엘리베이터와 에스컬레이터는 피해 기준이 달라 따로 순위를 매깁니다"}));
-    const gradeTxt = r => `${r.grade}. ${r.grade_nm}`;
-    k.push(h("div", {class: "cols"}, [["EV", TOP_EV, "고령 추정"], ["ES", TOP_ES, "전체"]].map(([kd, n, who]) => {
-      const top = up.filter(r => r.kind === kd).slice(0, n);
-      return h("div", {}, h("p", {}, `${KIND[kd]} 상위 ${top.length}대`), table([["순서", r => top.indexOf(r) + 1, true], ["등급", gradeTxt], ["역사", r => r.complex_nm],
-        ["승강기", r => r.elevator_nm], ["고장(건)", r => r.n_outage, true], ["고장 일수", r => r.n_outage_days, true],
-        [`영향 합계(${who} 이동)`, r => r.impact_sum == null ? null : Math.round(r.impact_sum), true, v => num(v)]], top));
-    })));
-    k.push(h("p", {html: "<b>전체 목록에서 찾기</b>"}));
-    const grades = [...new Set(up.map(r => r.grade))].sort((a, b) => a - b), gname = Object.fromEntries(up.map(r => [r.grade, gradeTxt(r)]));
-    if (ST.upGrades == null) ST.upGrades = new Set(grades);
-    const ucx = [...new Map(up.map(r => [r.complex_id, r.complex_nm]))].sort((a, b) => a[1].localeCompare(b[1], "ko"));
-    const upOut = h("div");
-    k.push(h("div", {class: "row"},
-      h("label", {}, "종류", h("select", {onchange: e => { ST.upKind = e.target.value; drawUp(); }}, ["전체", ...Object.values(KIND)].map(v => h("option", {value: v, ...(v === ST.upKind ? {selected: ""} : {})}, v)))),
-      h("label", {}, "등급", h("div", {class: "chk"}, grades.map(g => h("label", {}, h("input", {type: "checkbox", ...(ST.upGrades.has(g) ? {checked: ""} : {}),
-        onchange: e => { e.target.checked ? ST.upGrades.add(g) : ST.upGrades.delete(g); drawUp(); }}), gname[g])))),
-      h("label", {}, "역사", h("select", {onchange: e => { ST.upComplex = e.target.value; drawUp(); }}, [h("option", {value: ""}, "전체"),
-        ...ucx.map(([id, nm]) => h("option", {value: id, ...(String(id) === ST.upComplex ? {selected: ""} : {})}, nm))]))), upOut);
-    function drawUp() {
-      const kindCode = Object.keys(KIND).find(c => KIND[c] === ST.upKind);
-      const view = up.filter(r => ST.upGrades.has(r.grade) && (!kindCode || r.kind === kindCode) && (!ST.upComplex || String(r.complex_id) === ST.upComplex));
-      const shown = view.slice(0, 100);
-      const cols = [["순서", r => r.priority_rank, true], ["등급", gradeTxt], ["역사", r => r.complex_nm], ["종류", r => KIND[r.kind]], ["승강기", r => r.elevator_nm],
-        ["유지관리업체", r => r.maint_nm], ["설치 후(년)", r => r.age_years, true], ["검사 지적", r => r.inspect_issue === 1 ? "있음" : r.inspect_issue === 0 ? "없음" : "-"],
-        ["고장(건)", r => r.n_outage, true], ["고장 일수", r => r.n_outage_days, true], ["장기 고장(건)", r => r.n_long_term, true],
-        ["지금 비가동", r => yesNo(r.is_down_now)], ["대체 엘리베이터(대)", r => r.n_alt, true],
-        ["영향 합계(이동)", r => r.impact_sum == null ? null : Math.round(r.impact_sum), true, v => num(v)]];
-      upOut.replaceChildren(h("p", {html: `<b>우선 정비 기기</b> — 조건에 맞는 ${num(view.length)}대 중 상위 ${shown.length}대`}), table(cols, shown),
-        cap(`등급 규칙(가중치 점수 없음): 1 = 엘리베이터 경로 단절이 난 역사의 엘리베이터, 또는 대체 엘리베이터가 없는 엘리베이터가 고장 났거나 지금 멈춤(에스컬레이터는 1등급 없음) → 2 = 고장 3회 이상 또는 장기(168시간 이상) → 3 = 고장 1회 이상 → 4 = 대체 없는 엘리베이터·설치 20년 이상·검사 지적 → 5 = 그 외. 같은 등급 안에서는 고장 건수, 고장 일수, 영향 합계가 큰 순입니다. 고장은 정제 규칙으로 걸러낸 건수입니다. 영향 합계는 고장 시간대의 이동을 더한 상대 비교용 추정치입니다(엘리베이터는 고령 추정 이동, 에스컬레이터는 전체 이동). 이동은 ${MOVES}.`),
-        csvButton(cols, shown, "기기_정비_우선순위"));
-    }
-    drawUp();
-  }
-  // ⑦ 업체 × 설치연도
-  k.push(sec("⑦ 업체 × 설치연도 현황"));
-  const mb = D.maint_by_age;
-  if (!mb.length) k.push(alertBox("info", "공단 제원(유지관리업체·설치일)이 있는 기기가 없습니다."));
-  else {
-    const xs = [...new Set(mb.map(r => r.age_band))].sort((a, b) => a - b), ys = [...new Set(mb.map(r => r.maint_nm))];
-    const hm = heatmap({xs: xs.map(x => `${x}년대`), ys, xTitle: "설치 후 경과(10년 단위)", cell: (xl, yv) => {
-      const r = mb.find(m => `${m.age_band}년대` === xl && m.maint_nm === yv); if (!r) return null;
-      return {v: r.outage_per_unit, label: num(r.n_unit), tip: `${yv} · ${xl} · 기기 ${r.n_unit}대 · 고장 ${r.n_outage}건 · 1대당 ${num(r.outage_per_unit, 2)}건`};
-    }});
-    k.push(h("div", {class: "legend"}, "기기 1대당 고장(건): ", h("span", {}, h("i", {style: `background:${hm.col(0)}`}), "0"), h("span", {}, h("i", {style: `background:${hm.col(1)}`}), num(hm.vmax, 2))), hm.svg,
-      cap("색은 기기 1대당 고장 건수, 칸의 숫자는 기기 수(대)입니다. 기기 수가 적은 칸은 우연의 영향이 커서 업체의 우열을 가리는 근거로 쓰지 않습니다. 공단 제원이 연결된 기기만 셉니다."),
-      h("details", {}, h("summary", {}, "표로 보기"), table([["유지관리업체", r => r.maint_nm], ["연식", r => `${r.age_band}년대`], ["기기(대)", r => r.n_unit, true],
-        ["고장(건)", r => r.n_outage, true], ["1대당 고장(건)", r => r.outage_per_unit, true, v => num(v, 2)]], mb)));
-  }
-  // ⑧ 군집
-  k.push(sec("⑧ 기기 위험군 — 군집 분석(참고)"));
-  const cr = D.cluster, run = D.cluster_run;
-  if (!cr.length || !run) k.push(alertBox("info", "군집 결과가 아직 없습니다."));
-  else {
-    k.push(cap(`분석 회차 ${run.run_id} · ${fmtTs(run.run_at)} · k=${run.k} · 실루엣 ${Number(run.silhouette).toFixed(3)} · 입력 지표: ${run.features}. 군집 구조가 약하면 확정 분류가 아닌 경향 요약으로만 봅니다. 우선 정비 순서는 위 ⑥(SQL 규칙)을 씁니다.`));
-    const g = groupBy(cr, "cluster_no"), mean = (a, f) => { const v = a.map(f).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-    const rows = Object.entries(g).map(([no, a]) => ({name: `위험군 ${no}: ${a[0].cluster_nm}`, n: a.length, age: mean(a, r => r.age_years),
-      insp: mean(a, r => r.inspect_issue) * 100, out: mean(a, r => r.n_outage), days: mean(a, r => r.n_outage_days)}));
-    k.push(h("p", {html: "<b>위험군별 크기와 평균 지표</b>"}), table([["위험군", r => r.name], ["기기(대)", r => r.n, true], ["설치 후(년)", r => r.age, true],
-      ["검사 지적 비율(%)", r => r.insp, true], ["고장(건)", r => r.out, true], ["고장 일수", r => r.days, true]], rows));
-  }
-  root.replaceChildren(...k);
+  root.append(src(S.src.service));
+}};
+
+// ═════════════════════════ DB 구현 1: 데이터 연결
+// 원천 → 연결 키(환승역) → 테이블. 원천의 역 식별자와 적재 대상은 요구사항명세서 3.1절 원천 데이터 목록을 따른다.
+const KEY_DEF = [
+  {k: "station_no", t: "역 번호", c: 0}, {k: "complex_id", t: "역사 번호", c: 1}, {k: "elevator_no", t: "승강기 번호(기본키)", c: 2},
+  {k: "kesa_no", t: "공단 고유번호", c: 3}, {k: "base_ym", t: "연월", c: 4}];
+const SRC_KEYS = {"D-1": ["station_no"], "D-2·3": ["station_no"], "D-4": ["station_no"], "D-5": ["station_no"], "D-6": ["station_no"], "D-7": ["station_no"],
+  "D-8": ["station_no", "elevator_no"], "D-9": ["elevator_no", "kesa_no"], "D-10": ["station_no"], "D-11": ["station_no"], "D-13": ["base_ym"],
+  "D-14": ["kesa_no"], "D-15": ["station_no", "kesa_no"]};
+const KEY_TABLES = {station_no: ["station", "transfer", "ridership", "ridership_daily", "exit_closure", "es_registry", "elevator"],
+  complex_id: ["station_complex", "station", "ridership_profile"], elevator_no: ["elevator", "outage", "cluster_result"],
+  kesa_no: ["elevator", "elevator_spec", "es_registry"], base_ym: ["population_senior"]};
+const LINK_TABLES = ["station", "transfer", "station_complex", "ridership", "ridership_daily", "ridership_profile", "exit_closure",
+  "elevator", "outage", "cluster_result", "elevator_spec", "es_registry", "population_senior"];
+
+function linkMap() {
+  const srcs = S.sources, W = 1200, rowH = 34, top = 40, H = top + Math.max(srcs.length, LINK_TABLES.length) * rowH + 16;
+  const xS = 360, xK = 600, xT = 830, rows = D.db_tables.reduce((m, t) => (m[t.table] = t.rows, m), {});
+  const sy = i => top + i * rowH + rowH / 2, ty = i => top + i * rowH + rowH / 2 + (srcs.length - LINK_TABLES.length) * rowH / 2;
+  const kyStep = (H - top - 40) / KEY_DEF.length, ky = i => top + 20 + kyStep * (i + 0.5);
+  const col = i => D.colors.series[i];
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "원천 데이터가 연결 키 다섯 개를 거쳐 테이블에 들어가는 노선도"});
+  g.append(s("text", {x: 0, y: 20, "font-weight": "bold"}, `원천 데이터 ${srcs.length}종`), s("text", {x: xK, y: 20, "text-anchor": "middle", "font-weight": "bold"}, "연결 키(환승역)"),
+    s("text", {x: xT, y: 20, "font-weight": "bold"}, "테이블(행 수)"));
+  const edges = s("g"), nodes = s("g");
+  // 원천 → 키
+  srcs.forEach(([id, nm, , who, freq], i) => {
+    (SRC_KEYS[id] || []).forEach(k => { const j = KEY_DEF.findIndex(d => d.k === k);
+      edges.append(s("path", {d: `M${xS} ${sy(i)} C${xS + 120} ${sy(i)},${xK - 120} ${ky(j)},${xK - 26} ${ky(j)}`, "data-k": k, style: `fill:none;stroke:${col(KEY_DEF[j].c)};stroke-width:2.5;stroke-opacity:.75`})); });
+    const org = srcs[i][7];
+    nodes.append(s("text", {x: 0, y: sy(i) + 5}, s("tspan", {class: "mut"}, `${id}  `), nm, org !== "지하철" ? s("tspan", {"font-weight": "bold", style: "fill:var(--accent)"}, ` [${org}]`) : null),
+      s("rect", {x: xS - 44, y: sy(i) - 10, width: 40, height: 20, rx: 10, style: `fill:${freq === "매시" ? "var(--ink)" : "var(--card)"};stroke:var(--line)`}),
+      s("text", {x: xS - 24, y: sy(i) + 4, "text-anchor": "middle", style: `font-size:12px;fill:${freq === "매시" ? "var(--bg)" : "var(--mut)"}`}, freq),
+      s("circle", {cx: xS, cy: sy(i), r: 4, style: "fill:var(--ink)"}), tip(`${id} ${nm} · ${who} · ${freq}`));
+  });
+  // 키 → 테이블
+  KEY_DEF.forEach((d, j) => {
+    KEY_TABLES[d.k].forEach(t => { const i = LINK_TABLES.indexOf(t);
+      edges.append(s("path", {d: `M${xK + 26} ${ky(j)} C${xK + 120} ${ky(j)},${xT - 110} ${ty(i)},${xT - 6} ${ty(i)}`, "data-k": d.k, style: `fill:none;stroke:${col(d.c)};stroke-width:2.5;stroke-opacity:.75`})); });
+    const gk = s("g", {"data-key": d.k, style: "cursor:pointer", tabindex: 0});
+    gk.append(s("circle", {cx: xK, cy: ky(j), r: 24, style: `fill:var(--bg);stroke:var(--ink);stroke-width:4`}),
+      s("circle", {cx: xK, cy: ky(j), r: 15, style: `fill:${col(d.c)}`}),
+      s("text", {x: xK, y: ky(j) - 31, "text-anchor": "middle", class: "halo"}, s("tspan", {"font-weight": "bold"}, d.k), s("tspan", {class: "mut"}, ` ${d.t}`)), tip(`${d.k}: ${S.keys.find(x => x[0] === d.k)?.[2] ?? ""}`));
+    nodes.append(gk);
+  });
+  LINK_TABLES.forEach((t, i) => nodes.append(s("circle", {cx: xT, cy: ty(i), r: 4, style: "fill:var(--ink)"}),
+    s("text", {x: xT + 12, y: ty(i) + 5, class: "mono"}, t), s("text", {x: W - 4, y: ty(i) + 5, "text-anchor": "end", class: "mut"}, num(rows[t])), tip(`${t}: ${S.table_role[t] || ""}`)));
+  g.append(edges, nodes);
+  // 키에 마우스를 올리면 그 키의 선만 진하게
+  const focus = k => edges.querySelectorAll("path").forEach(p => p.style.strokeOpacity = !k || p.dataset.k === k ? ".85" : ".08");
+  nodes.querySelectorAll("[data-key]").forEach(n => { n.addEventListener("mouseenter", () => focus(n.dataset.key)); n.addEventListener("focus", () => focus(n.dataset.key));
+    n.addEventListener("mouseleave", () => focus(null)); n.addEventListener("blur", () => focus(null)); });
+  return g;
+}
+function funnel(rowsIn) {  // [이름, 연결 수, 전체, 설명, 색]
+  return h("div", {class: "hbar"}, rowsIn.flatMap(([l, a, b, note, c]) => [
+    h("div", {class: "t", title: l}, l),
+    h("div", {class: "b", title: note}, h("i", {style: `width:${100 * a / b}%;--c:${c || "var(--senior)"}`})),
+    h("div", {class: "v"}, `${num(a)} / ${num(b)}`)]));
 }
 
-// ───────────────────────── 화면 3: 데이터·수집 현황
-function pageData(root) {
-  const p = D.period, gaps = D.collect_gap;
-  root.append(h("div", {class: "sub"}, "데이터와 수집 현황"), metrics([
-    ["승강기 수집 시작", fmtTs(p.first_at)], ["마지막 수집", fmtTs(p.last_at)],
-    ["스냅샷 수", `${p.n_snapshots}회`], ["수집 공백(70분 초과)", `${gaps.length}곳`],
-  ]), cap(`이 파일은 ${DATA.exported_at}에 DB에서 내보낸 스냅샷입니다. 최신 상태가 필요하면 Streamlit 대시보드를 쓰거나 내보내기를 다시 실행합니다.`), sec("수집 공백"));
-  if (!gaps.length) root.append(alertBox("ok", "✅ 수집 공백(스냅샷 간격 70분 초과)이 없습니다."));
-  else root.append(table([["마지막 수집", r => r.prev_at], ["수집 재개", r => r.run_at], ["공백 길이", r => r.gap_min, true, m => `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`]], gaps),
-    cap("공백 동안(PC 꺼짐 등)은 승강기 상태 변화를 관측하지 못했습니다. 이 구간과 겹친 비가동은 시작·종료 시각이 공백 길이만큼 부정확할 수 있어 '역 관리자' 화면의 이력에 '수집 공백 겹침'으로 표시합니다."));
-  root.append(sec("시간대별 노인 이동 비중 (2025년, 1~8호선 전체)"));
-  const ht = D.hourly_total;
-  if (!ht.length) root.append(alertBox("info", "승하차 이용 프로필이 없습니다."));
-  else {
-    const slots = [...new Set(ht.map(r => r.hour_slot))].sort((a, b) => a - b), cats = slots.map(slotLabel);
-    const get = (d, sl) => ht.find(r => r.day_type === d && r.hour_slot === sl);
-    const series = [["평일", "var(--s0)"], ["주말", "var(--s1)"]].map(([d, c]) => ({name: d, color: c, values: slots.map(sl => get(d, sl)?.senior_pct ?? null)}));
-    root.append(legend(series.map(sr => [sr.name, sr.color])), lines({cats, series, yTitle: "노인 비중(%)", tipFn: (i, sr) => {
-      const r = get(sr.name, slots[i]); return `${sr.name} · ${cats[i]} · 노인 비중 ${r.senior_pct}% · 노인 ${num(r.senior)}회 · 전체 ${num(r.total)}회`;
-    }}), cap(`비중 = 노인 이동 ÷ 전체 이동. 이동은 ${MOVES}.`));
-  }
-  root.append(sec("최근 적재 기록 (LOAD_LOG)"), table([["출처", r => r.source], ["적재 시각", r => r.run_at], ["행 수", r => r.row_cnt, true, v => num(v)],
-    ["결과", r => r.result], ["메시지", r => r.message]], D.load_log),
-  cap("출처: 서울 열린데이터광장·공공데이터포털 서울교통공사 데이터(노인·전체 승하차 2025, 승강기 가동현황, 출입구 임시폐쇄, 역사심도, 환승 거리, 역 정보)."));
+PAGES.link = {render(root) {
+  const L = D.link;
+  root.append(
+    h("p", {class: "lead"}, "겉보기에는 서울 지하철(서울교통공사·서울시) 자료와 한국승강기안전공단 자료를 붙인 것 같지만, 실제로는 출처마다 다른 역·승강기 식별자를 ", h("b", {}, "다섯 개의 키"),
+      "로 맞췄다. station_no·complex_id·elevator_no·kesa_no는 외래키로 묶고, base_ym과 설치현황 일련번호는 외래키 없이 뷰의 조인으로 잇는다. 이 연결이 있어야 '고장 1건 → 그 기기의 제원 → 그 시각 그 역의 이용객'을 조인으로 따라갈 수 있다."),
+    figs([
+      ["승강기 ↔ 공단 제원", num(L.n_linked), "대", `전체 ${num(L.n_elev)}대의 ${pct(L.n_linked, L.n_elev)}`, true],
+      ["승하차 ↔ 역", num(L.n_station_ridership), "역", `역 ${num(L.n_station)}개 모두. 처음엔 ${S.link_history[0][1]}만 이어졌다`],
+      ["역 → 역사", num(L.n_complex), "역사", `역 ${num(L.n_station)}개를 환승역 기준으로 묶음`],
+      ["ES 설치현황 ↔ 공단 목록", num(L.n_es_reg_in_spec), "대", `설치현황 ${num(L.n_es_reg)}대 중 공단 목록에 있는 것. 우리 승강기와 이어진 것은 ${num(L.n_es_reg_linked)}대`],
+    ]),
+    h("h2", {}, "원천 데이터는 다섯 개의 키를 거쳐 테이블로 들어간다"),
+    cap(`가운데 키에 마우스를 올리면 그 키로 이어진 선만 보인다. 검은 칸 '매시'는 3주 동안 매시간 수집한 자료, '1회'는 한 번 받은 원본이다. 이름 옆 [공단]은 한국승강기안전공단, [행안부]는 행정안전부 자료이고 나머지는 서울 지하철(서울교통공사·서울시) 자료다. 번호는 요구사항 명세서의 데이터 번호다(D-2·3은 한 테이블에 들어가 한 줄로 묶었고, D-12 월별 시간대 승하차는 2025 시간대 패턴을 2026에 빌려 써도 되는지 검증하는 데만 쓰고 적재하지 않아 그림에 없다).`),
+    chart(linkMap()),
+    h("h2", {}, "연결 결과: 무엇이 이어졌고 무엇이 남았나"),
+    h("div", {class: "grid2"},
+      h("div", {}, h("h3", {}, "승강기 ↔ 공단 제원(kesa_no)"),
+        funnel([["엘리베이터", L.n_ev_linked, L.n_ev, "OA-22740 일련번호(하이픈 제거)로 연결", "var(--s0)"], ["에스컬레이터", L.n_es_linked, L.n_es, "설치현황의 (역, 호기)로 일련번호를 찾아 연결", "var(--s1)"],
+          ["합계", L.n_linked, L.n_elev, "", "var(--ink)"]]),
+        cap(`못 이은 ${num(L.n_elev - L.n_linked)}대: ${S.unlinked_reason}`),
+        h("h3", {}, "공단 제원 쪽에서 보면"),
+        cap(`공단 목록(서울교통공사 건물) ${num(L.n_spec)}대 중 ${num(L.n_spec - L.n_spec_unmatched)}대가 우리 승강기와 짝이 있고 ${num(L.n_spec_unmatched)}대는 없다. 짝 없는 기기는 대부분 가동현황 API에 없는 종류다.`),
+        table([["공단 기종", r => r.kind_nm], ["공단 목록(대)", r => r.n, true, v => num(v)], ["우리 승강기와 연결(대)", r => r.linked, true, v => num(v)]], L.spec_kinds, 300, {sortable: false})),
+      h("div", {}, h("h3", {}, "역·승강기 식별자 맞추기"),
+        funnel([["승하차(2025) 역", L.n_station_ridership, L.n_station, "역번호 = 승강기 API 역코드의 정수"], ["일별 승하차(2026) 역", L.n_station_daily, L.n_station, "(호선, 역명)으로 찾음"],
+          ["승강기가 있는 역", L.n_station_elev, L.n_station, "가동현황 API 역코드"], ["ES 설치현황 ↔ 우리 승강기", L.n_es_reg_linked, L.n_es_reg, "일련번호 = kesa_no"]]),
+        h("div", {class: "tbl"}, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "고치기 전"), h("th", {}, "처음 결과"), h("th", {}, "고친 뒤"))),
+          h("tbody", {}, S.link_history.map(([a, b, c_]) => h("tr", {}, h("td", {}, a), h("td", {class: "n"}, b), h("td", {class: "wrap"}, c_)))))),
+        why("왜 외래키를 elevator 한쪽에만 두었나", S.why_one_side_fk),
+        why("왜 es_registry → elevator_spec에는 외래키가 없나", S.why_no_fk_es))),
+    h("h2", {}, "키마다 어떻게 맞췄나"),
+    table([["키", r => r[0], false, v => h("code", {}, v)], ["무엇을 잇나", r => r[1]], ["맞춘 방법", r => r[2]]], S.keys, 600, {sortable: false, wrapCols: [2]}),
+    h("details", {}, h("summary", {}, `원천 데이터 ${S.sources.length}종 목록 펼치기`),
+      table([["ID", r => r[0]], ["자료", r => r[1]], ["식별번호", r => r[2]], ["받은 곳", r => r[3]], ["수집", r => r[4]], ["역·기기 식별자", r => r[6]], ["들어간 테이블", r => r[5], false, v => h("code", {}, v)]], S.sources, 600, {sortable: false})),
+    src(S.src.link));
+}};
+
+// ═════════════════════════ DB 구현 2: 스키마·정규화
+PAGES.schema = {render(root) {
+  const C = D.constraints, fks = D.fks, keys = groupBy(D.keys, "tbl"), byChild = groupBy(fks, "child");
+  root.append(
+    h("p", {class: "lead"}, `테이블 ${D.db_tables.length}개를 다섯 층으로 나눴다. 모든 테이블에 기본키가 있고, 외래키 ${C["FOREIGN KEY"]}개가 아래층(뼈대)에서 위층으로 참조를 잇는다. 같은 사실은 한 곳에만 저장하고(정규화), 질문에 답할 때는 뷰로 다시 펼친다.`),
+    figs([["기본키", C["PRIMARY KEY"], "개", "테이블마다 1개"], ["외래키", C["FOREIGN KEY"], "개", `CASCADE ${fks.filter(f => f.on_delete === "CASCADE").length} · NO ACTION ${fks.filter(f => f.on_delete !== "CASCADE").length}`, true],
+      ["UNIQUE(대체키)", C["UNIQUE"], "개", "예: elevator.kesa_no로 1:1 강제"], ["CHECK", C["CHECK"], "개", "예: 노인 승하차 ≤ 전체 승하차"],
+      ["뷰", D.db_views.length, "개", "Q1~Q3와 화면이 읽는 곳"]]),
+    h("h2", {}, "다섯 층의 테이블과 외래키"));
+  const layers = h("div", {class: "layers"}, S.layers.map((ly, li) => h("section", {class: "layer"},
+    h("h3", {}, `${li + 1}. ${ly.name}`), h("p", {class: "cap"}, ly.desc),
+    ly.tables.map(t => {
+      const k = keys[t] || [], pk = k.find(x => x.tp === "PRIMARY KEY"), uq = k.filter(x => x.tp === "UNIQUE"), ck = k.filter(x => x.tp === "CHECK");
+      const rows = D.db_tables.find(x => x.table === t)?.rows;
+      return h("div", {class: "tcard", title: S.table_role[t] || ""},
+        h("div", {class: "tn"}, h("code", {}, t), h("span", {}, num(rows))),
+        h("div", {class: "tr"}, S.table_role[t] || ""),
+        h("div", {class: "tk"}, h("b", {}, "PK "), pk ? pk.cols.replaceAll(",", ", ") : "-"),
+        uq.length ? h("div", {class: "tk"}, h("b", {}, "UQ "), uq.map(u => `(${u.cols.replaceAll(",", ", ")})`).join(" ")) : null,
+        ck.length ? h("div", {class: "tk"}, h("b", {}, "CHECK "), `${ck.length}개`) : null,
+        (byChild[t] || []).map(f => h("div", {class: "fk"}, "→ ", h("code", {}, f.parent), ` (${f.cols.replaceAll(",", ", ")})`, f.on_delete === "CASCADE" ? tag("CASCADE", "warn") : null)));
+    }))));
+  root.append(layers,
+    cap("→ 표시는 외래키(자식 → 부모)다. CASCADE는 부모가 지워지면 자식도 지운다. 고장 이력은 승강기가 없어지면 의미가 없고, 군집 결과는 회차와 함께 지우기 때문이다. 나머지는 부모를 함부로 지울 수 없게 NO ACTION으로 두었다."),
+    h("h2", {}, "정규화: 공단 원본 한 행을 세 테이블로 나눈 이유"));
+  const ex = UP_BY[ST.unit] || UP.find(r => r.maint_nm);
+  const N = S.normalize, L = D.link;
+  root.append(h("div", {class: "norm"},
+    h("div", {class: "panel"}, h("h3", {}, "공단 원본(분해 전)"),
+      table([["열", r => r[0], false, v => h("code", {}, v)], [`예: ${shortNm(ex.elevator_nm)}`, r => r[1]]],
+        [["kesa_no", ex.kesa_no], ["설치일", ex.install_date], ["검사판정", ex.last_result],
+          ["업체코드 · 업체명", ex.maint_nm], ["제조사코드 · 제조사명", ex.maker_nm]], 300, {sortable: false}),
+      cap(`업체명은 기기마다 반복된다. 가장 많은 업체: ${L.maint_top.slice(0, 3).map(r => `${r.maint_nm} ${num(r.n)}행`).join(", ")}.`)),
+    h("div", {class: "arrow", "aria-hidden": "true"}, "→"),
+    h("div", {class: "panel"}, h("h3", {}, "분해 후(3NF·BCNF)"),
+      h("p", {}, h("code", {}, "elevator_spec"), ` (${num(L.n_spec)}행): kesa_no, 설치일, 검사판정, maint_cd, maker_cd`),
+      h("p", {}, h("code", {}, "maint_company"), ` (${num(L.n_maint)}행): maint_cd → maint_nm`),
+      h("p", {}, h("code", {}, "manufacturer"), ` (${num(L.n_maker)}행): maker_cd → maker_nm`),
+      cap(`제조사 이름은 ${num(L.n_maker_nm)}종인데 코드는 ${num(L.n_maker)}개다(${L.maker_multi.map(r => `${r.maker_nm} ${r.n_code}개`).join(", ")}). 그래서 이름이 아니라 코드를 키로 둔다.`))),
+    h("div", {class: "grid2"}, why("함수 종속과 판정", [...N.fd, N.why]), why("정규형 판정 요약", N.verdict)),
+    h("h2", {}, "뷰 목록"),
+    table([["뷰", r => r.view, false, v => h("code", {}, v)], ["역할", r => r.role], ["행 수", r => r.rows, true, (v, r) => v == null ? (S.big_views[r.view] || "세지 않음") : num(v)]], D.db_views, 520, {wrapCols: [1]}),
+    src(S.src.schema));
+}};
+
+// ═════════════════════════ DB 구현 3: 고장 정제
+PAGES.clean = {render(root) {
+  const F = D.flags, db_ = Object.fromEntries(F.dur_bound.map(r => [r.dur_bound, r.n]));
+  const flagN = {f_batch_end: F.f_batch_end, f_long_term: F.f_long_term, f_single_obs: F.f_single_obs, "f_pre_existing · f_start_gap · f_end_gap": `${num(F.f_pre_existing)} · ${num(F.f_start_gap)} · ${num(F.f_end_gap)}`};
+  root.append(
+    h("p", {class: "lead"}, "매시 스냅샷에서 고장 구간을 만들면 원천 시스템의 기록 습관이 그대로 들어온다. 원칙은 하나다: ", h("b", {}, S.flag_principle), ". 행은 지우지 않고, 뷰 ", h("code", {}, "v_outage_flagged"), "가 표시를 계산한다(유도 속성, 04장 p.19. 테이블에 저장하지 않음)."),
+    figs([["고장 구간", num(F.n_all), "건", `지금도 진행 중 ${num(F.ongoing)}건`], ["횟수에 쓰는 건", num(F.use_for_count), "건", `use_for_count · ${pct(F.use_for_count, F.n_all)}`, true],
+      ["시각 계산에 쓰는 건", num(F.use_for_timing), "건", `use_for_timing · ${pct(F.use_for_timing, F.n_all)}`], ["보수 시간이 '정확'한 건", num(db_["정확"]), "건", `${pct(db_["정확"], F.n_all)}뿐이라 순위에 쓰지 않음`, true]]),
+    h("h2", {}, `보수 시간을 믿을 수 있는 고장은 절반(${pct(db_["정확"], F.n_all, 0)})뿐이다`),
+    h("div", {class: "stack100", role: "img", "aria-label": "보수 시간 성격 4범주 비율"}, F.dur_bound.map((r, i) => h("div", {style: `flex:${r.n};background:${["#1c5cab", "#5f5e5a", "#a8431b", "#3b3a37"][i]}`, title: `${r.dur_bound} ${num(r.n)}건`},
+      h("b", {}, r.dur_bound), r.n / F.n_all > 0.08 ? h("span", {}, `${num(r.n)}건 · ${pct(r.n, F.n_all, 0)}`) : null))),
+    cap(F.dur_bound.map(r => `${r.dur_bound} ${num(r.n)}건`).join(" · ") + ". 정확 = 시작·종료를 모두 관측. 하한 = 진행 중이거나 시작을 몰라 실제가 더 김. 상한 = 일괄 종료·공백 직후 종료라 실제가 더 짧음. 불확실 = 둘 다."),
+    h("h2", {}, "규칙 여섯 개"),
+    table([["규칙", r => r[0]], ["무엇", r => r[1]], ["처리", r => r[2]], ["표시 열", r => r[3], false, v => v ? h("code", {}, v) : "표시 없음"], ["표시된 건(DB)", r => r[3], true, v => v ? (typeof flagN[v] === "string" ? flagN[v] : num(flagN[v])) : "-"]],
+      S.flag_rules, 600, {sortable: false, wrapCols: [1, 2]}),
+    h("h2", {}, "지표마다 골라 쓴다"),
+    table([["표시", r => r[0], false, v => h("code", {}, v)], ["어디에 쓰나", r => r[1]], ["무엇을 빼나", r => r[2]]], S.flag_use, 400, {sortable: false, wrapCols: [2]}));
+  // 일괄 종료 근거
+  const bt = F.batch_times;
+  root.append(h("h2", {}, `같은 시각에 40건 이상이 한꺼번에 끝난 때가 ${bt.length}번 있었다`),
+    h("div", {class: "grid2"},
+      h("div", {}, hbars(bt.map(r => ({label: fmtTs(r.end_at), value: r.n, color: "var(--accent)", valueText: `${num(r.n)}건`})))),
+      h("div", {}, why("그래서 보수 시간은 순위에서 뺐다", S.batch_evidence.map(([a, b]) => `${a}: ${b}`)),
+        cap(`DB 기준 ${bt.length}번 중 ${bt.filter(r => { const hh = parseTs(r.end_at).getHours(); return hh >= 18 && hh <= 22; }).length}번이 18~22시다. ` + "일괄 종료는 고장이 실제로 그 시각에 고쳐졌다기보다 원천 시스템이 저녁에 복구 처리를 몰아서 기록한 것이다. 고장 횟수·고장 일수·시작 시간대는 쓸 수 있지만, 보수 시간은 '상한'으로만 본다."))),
+    src(S.src.clean));
+}};
+
+// ═════════════════════════ DB 구현 4: 뷰 파이프라인 · 기기 한 대 따라가기
+function unitTrip(u) {
+  const hs = (BY.hist_unit[u.elevator_no] || []).slice().sort((a, b) => a.seq - b.seq);
+  const sameKind = UP.filter(r => r.kind === u.kind), rankK = sameKind.indexOf(u) + 1;
+  const cnt = sumBy(hs, r => r.use_for_count), tim = sumBy(hs, r => r.use_for_timing);
+  return {hs, rankK, nKind: sameKind.length, cnt, tim};
 }
+function pipeMap(u, t) {
+  const W = 1200, H = 410, y0 = 200, X = {a: 130, b: 390, c: 720, e: 1050}, Y = {c1: 90, c2: 200, c3: 310};
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "고장 기록이 뷰를 거쳐 정비 우선순위가 되는 노선도"});
+  const track = (d, label, lx, ly) => [s("path", {d, style: "fill:none;stroke:var(--db);stroke-width:10;stroke-linecap:round;stroke-linejoin:round"}),
+    label ? s("text", {x: lx, y: ly, "text-anchor": "middle", class: "mut halo", style: "font-size:12.5px"}, label) : null];
+  const br = (y1) => `M${X.b} ${y0} C${X.b + 150} ${y0},${X.c - 150} ${y1},${X.c} ${y1}`, mg = (y1) => `M${X.c} ${y1} C${X.c + 150} ${y1},${X.e - 150} ${y0},${X.e} ${y0}`;
+  g.append(...track(`M${X.a} ${y0} L${X.b} ${y0}`, "R1~R6 표시 계산(CASE · LAG/LEAD, 강의 밖 MySQL 기능)", (X.a + X.b) / 2, y0 - 16),
+    ...track(br(Y.c1), "+ 공단 제원·업체·제조사(외부 조인), 기기별 GROUP BY", (X.b + X.c) / 2 - 20, Y.c1 + 34),
+    ...track(br(Y.c2), "+ 그날 이용 × 시간대 비율 × 고령화 배율", (X.b + X.c) / 2 + 40, Y.c2 - 12),
+    ...track(br(Y.c3), "EV가 모두 동시에 멈춘 구간(디비전)", X.c - 140, Y.c3 + 30),
+    ...track(mg(Y.c1)), ...track(mg(Y.c2)), ...track(mg(Y.c3)),
+    s("text", {x: (X.c + X.e) / 2 - 10, y: y0 - 12, "text-anchor": "middle", class: "mut halo", style: "font-size:12.5px"}, "등급 CASE + 정렬"));
+  const fb = UP_BY[u.elevator_no] || {};
+  const st = [
+    {x: X.a, y: y0, nm: "outage + load_log", role: "테이블: 고장 구간 · 수집 기록", val: `${t.hs.length}건`},
+    {x: X.b, y: y0, nm: "v_outage_flagged", role: "고장 1건 + 정제 표시", val: `횟수 ${t.cnt} · 시각 ${t.tim}`},
+    {x: X.c, y: Y.c1, nm: "v_unit_outage", role: "Q1 기기 1대: 제원 + 고장", val: `${num(u.n_outage)}회 · ${num(u.n_outage_days)}일`},
+    {x: X.c, y: Y.c2, nm: "v_unit_impact", role: "Q2 고장 시각의 이용 피해", val: `${num(u.impact_sum)}회 이동`},
+    {x: X.c, y: Y.c3, nm: "v_ev_cut", role: "무장애 경로 단절", val: u.kind === "EV" ? (u.ev_cut ? "단절 역사" : "단절 없음") : "ES는 해당 없음"},
+    {x: X.e, y: y0, nm: "v_unit_priority", role: "Q3 등급·순위", val: `${fb.grade}등급 · ${u.kind} ${t.rankK}위`, last: true},
+  ];
+  st.forEach(p => {
+    const lx = p.last ? p.x - 4 : p.x, anchor = p.last ? "end" : "middle", dy = p.y === Y.c1 ? -1 : 1;
+    g.append(s("circle", {cx: p.x, cy: p.y, r: 17, style: "fill:var(--bg);stroke:var(--ink);stroke-width:5"}),
+      s("circle", {cx: p.x, cy: p.y, r: 7, style: "fill:var(--accent)"}),
+      s("text", {x: lx + (p.last ? 20 : 0), y: p.y + (dy > 0 ? 40 : -46), "text-anchor": p.last ? "end" : anchor, "font-weight": "bold", class: "halo mono"}, p.nm),
+      s("text", {x: lx + (p.last ? 20 : 0), y: p.y + (dy > 0 ? 57 : -29), "text-anchor": p.last ? "end" : anchor, class: "mut halo", style: "font-size:12.5px"}, p.role),
+      s("text", {x: lx + (p.last ? 20 : 0), y: p.y + (dy > 0 ? 77 : -9 - 0), "text-anchor": p.last ? "end" : anchor, class: "halo", style: "font-size:15px;font-weight:700;fill:var(--accent)"}, p.y === Y.c1 ? "" : p.val));
+    if (p.y === Y.c1) g.append(s("text", {x: p.x + 28, y: p.y + 5, class: "halo", style: "font-size:15px;font-weight:700;fill:var(--accent)"}, p.val));
+  });
+  return g;
+}
+PAGES.pipe = {render(root) {
+  const presets = [["문서 예시: 홍대입구 1번출구 5호기", 406]];
+  const ev1 = UP.find(r => r.kind === "EV"); if (ev1) presets.push([`EV 1위: ${shortNm(ev1.elevator_nm)}`, ev1.elevator_no]);
+  const evMax = [...UP].filter(r => r.kind === "EV").sort((a, b) => b.n_outage - a.n_outage)[0]; if (evMax && evMax !== ev1) presets.push([`고장 최다 EV: ${shortNm(evMax.elevator_nm)}`, evMax.elevator_no]);
+  if (!UP_BY[ST.unit]) ST.unit = UP[0].elevator_no;
+  const cplx = [...new Map(UP.map(r => [r.complex_id, r.complex_nm]))].sort((a, b) => a[1].localeCompare(b[1], "ko"));
+  const ctl = h("div"), out = h("div");
+  root.append(h("p", {class: "lead"}, "저장은 정규화된 테이블에, 분석은 뷰로 펼쳐 본다. 고장 한 건이 어떤 뷰를 지나 정비 순위가 되는지, 승강기 한 대를 골라 노선을 따라가 본다. 역 아래 주황 숫자가 고른 기기의 값이다."),
+    ctl, out, src(S.src.pipe));
+  function drawCtl() {
+    const u = UP_BY[ST.unit];
+    ctl.replaceChildren(h("div", {class: "row"},
+      h("label", {}, "역사", h("select", {id: "pipe-complex", onchange: e => { const first = UP.find(r => String(r.complex_id) === e.target.value); ST.unit = first.elevator_no; drawCtl(); draw(); }},
+        cplx.map(([id, nm]) => h("option", {value: id, selected: id === u.complex_id}, nm)))),
+      h("label", {style: "min-width:280px"}, "승강기", h("select", {id: "pipe-unit", onchange: e => { ST.unit = +e.target.value; draw(); }},
+        UP.filter(r => r.complex_id === u.complex_id).map(r => h("option", {value: r.elevator_no, selected: r.elevator_no === ST.unit}, `${shortNm(r.elevator_nm)} (${r.grade}등급)`))))),
+      h("div", {class: "btns"}, presets.map(([l, id]) => h("button", {class: "btn", type: "button", "aria-pressed": ST.unit === id ? "true" : "false", onclick: () => { ST.unit = id; drawCtl(); draw(); }}, l))));
+  }
+  function draw() {
+    const u = UP_BY[ST.unit], t = unitTrip(u), hs = t.hs;
+    ctl.querySelectorAll(".btns .btn").forEach((b, i) => b.setAttribute("aria-pressed", presets[i][1] === ST.unit ? "true" : "false"));
+    const nb = k => sumBy(hs, r => r[k]);
+    const dur = Object.entries(groupBy(hs, "dur_bound")).map(([k, v]) => `${k} ${v.length}`).join(" · ");
+    const excluded = hs.filter(r => !r.use_for_count || !r.use_for_timing);
+    const tie = UP.filter(r => r.kind === u.kind && r.grade === u.grade && r.n_outage === u.n_outage && r !== u);
+    const card = (n, title, view, body) => h("div", {class: "panel trip"}, h("div", {class: "tripn"}, n), h("h3", {}, title), h("p", {class: "cap"}, h("code", {}, view)), body);
+    out.replaceChildren(
+      h("h2", {}, `${u.complex_nm} · ${shortNm(u.elevator_nm)}`, " ", tag(KIND[u.kind]), " ", tag(`${u.grade}등급`, u.grade <= 2 ? "err" : "")),
+      chart(pipeMap(u, t)),
+      h("div", {class: "grid3"},
+        card(1, `매시 스냅샷에서 만든 고장 ${hs.length}건`, "outage (elevator_no, seq)", hs.length ? table([["순번", r => r.seq, true, v => v], ["시작", r => r.start_at, false, v => fmtTs(v)], ["종료", r => r.end_at, false, v => v ? fmtTs(v) : "진행 중"], ["시간", r => r.dur_h, true]], hs, 230, {sortable: false}) : h("p", {}, "수집 기간 동안 고장 기록이 없다.")),
+        card(2, "정제 표시를 붙인다", "v_outage_flagged", h("div", {},
+          h("p", {}, `횟수에 넣음 ${t.cnt}건 · 시각 계산에 씀 ${t.tim}건`),
+          h("p", {class: "cap"}, `일괄 종료 ${nb("f_batch_end")} · 장기 ${nb("f_long_term")} · 1회 관측 ${nb("f_single_obs")} · 보수 시간 ${dur || "-"}`),
+          excluded.length ? h("p", {class: "cap"}, "빠진 건: " + excluded.map(r => `${r.seq}번(${!r.use_for_count ? "수집 전부터 고장" : "시작 시각 모름"})`).join(", ")) : null)),
+        card(3, "Q1 제원과 묶는다", "v_unit_outage", h("div", {},
+          h("p", {}, h("b", {}, `고장 ${num(u.n_outage)}회 · ${num(u.n_outage_days)}일`)),
+          h("p", {class: "cap"}, u.kesa_no ? `공단 ${u.kesa_no} · ${u.install_date ?? "-"} 설치(${u.age_years ?? "-"}년) · 검사 ${u.last_result ?? "-"} · 업체 ${u.maint_nm ?? "-"} · 제조 ${u.maker_nm ?? "-"}` : "공단 번호를 찾지 못한 기기다. 외부 조인이라 고장 기록은 그대로 남고 제원 열만 비어 있다."))),
+        card(4, "Q2 고장 시각의 이용객을 더한다", "v_unit_impact", h("div", {},
+          h("p", {}, h("b", {}, `${num(u.impact_sum)}회 이동(${u.target ?? (u.kind === "EV" ? "고령" : "전체") + " 추정"})`)),
+          h("p", {class: "cap"}, `시작 시각을 아는 고장 ${num(u.n_outage_timing)}건마다 그날 역사 이용 × 2025 같은 요일구분의 그 시간대 비율${u.kind === "EV" ? " × 고령화 배율" : ""}을 더했다. 2026 일별 이용이 아직 없는 날 ${num(u.n_fallback)}건은 같은 역사·요일구분 평균으로 대체.`))),
+        card(5, "대체 승강기와 경로 단절", "v_ev_cut · es_registry", h("div", {},
+          h("p", {}, h("b", {}, u.kind === "EV" ? (u.ev_cut ? "무장애 경로가 끊긴 역사" : "경로 단절 없음") : "에스컬레이터(옆에 계단)")),
+          h("p", {class: "cap"}, `대체 ${u.kind === "EV" ? "엘리베이터(같은 역사)" : "에스컬레이터(같은 출입구·방향)"} ${u.n_alt == null ? "모름(설치현황과 못 이음)" : num(u.n_alt) + "대"}.`))),
+        card(6, "Q3 등급과 순위", "v_unit_priority", h("div", {},
+          h("p", {}, h("b", {}, `${u.grade}등급(${u.grade_nm}) · ${KIND[u.kind]} ${t.rankK}위 / ${num(t.nKind)}대`)),
+          h("p", {class: "cap"}, tie.length ? `같은 등급·같은 고장 횟수 ${tie.length}대와는 고장 일수 → 피해 순으로 갈렸다(예: ${shortNm(tie[0].elevator_nm)} ${tie[0].n_outage_days}일).` : "같은 등급 안에서 고장 횟수 → 고장 일수 → 피해 순으로 정렬한다."),
+          u.cluster_nm ? h("p", {class: "cap"}, `참고(부록 군집): ${u.cluster_nm}`) : null))));
+  }
+  drawCtl(); draw();
+}};
+
+// ═════════════════════════ DB 구현 5: 질의 결과 Q1~Q3
+PAGES.query = {render(root) {
+  const F = D.flags;
+  root.append(h("p", {class: "lead"}, "세 질문을 뷰 위의 SQL로 답한다. 제목의 번호는 03_queries.sql의 질의 번호와 같다. 등급과 순위는 가중치 점수가 아니라 규칙으로 정했고, 군집은 부록이다."));
+  // Q1
+  const mb = D.maint_by_age.filter(r => r.n_unit >= 20);  // Q1-4와 같이 기기 20대 이상인 칸만
+  root.append(h("h2", {}, "Q1 무엇이 자주 멈추나"));
+  const byRes = Object.entries(groupBy(UP.filter(r => r.last_result), "last_result")).map(([k, a]) => ({k, n: a.length, out: sumBy(a, r => r.n_outage) / a.length}))
+    .sort((a, b) => b.n - a.n);
+  const top20 = [...UP].sort((a, b) => b.n_outage - a.n_outage || b.n_outage_days - a.n_outage_days).slice(0, 20);
+  const xs = [...new Set(mb.map(r => r.age_band))].sort((a, b) => a - b), ys = [...new Set(mb.map(r => r.maint_nm))];
+  const hm = heatmap({xs: xs.map(x => `${x}년대`), ys, xTitle: "설치 후 경과(10년 단위)", cell: (xl, yv) => {
+    const r = mb.find(m => `${m.age_band}년대` === xl && m.maint_nm === yv); if (!r) return null;
+    return {v: r.outage_per_unit, label: num(r.n_unit), tip: `${yv} · ${xl} · 기기 ${r.n_unit}대 · 고장 ${r.n_outage}건 · 1대당 ${num(r.outage_per_unit, 2)}건`};
+  }});
+  root.append(h("h3", {}, "Q1-4 유지관리업체 × 설치 연식(기기 20대 이상인 칸): 칸 색 = 1대당 고장, 숫자 = 기기 수"),
+    h("div", {class: "legend"}, "1대당 고장(건): ", h("span", {}, h("i", {style: `background:${hm.col(0)}`}), "0"), h("span", {}, h("i", {style: `background:${hm.col(1)}`}), num(hm.vmax, 2))), chart(hm.svg),
+    cap(`${S.out_of_scope[0]} 기기 수가 적은 칸은 우연의 영향이 크다.`),
+    h("div", {class: "grid2"},
+      h("div", {}, h("h3", {}, "Q1-5 고장이 많은 승강기 상위 20"), table([["역사", r => r.complex_nm], ["승강기", r => shortNm(r.elevator_nm)], ["종류", r => r.kind], ["고장", r => r.n_outage, true, v => num(v)], ["일수", r => r.n_outage_days, true, v => num(v)]], top20, 420)),
+      h("div", {}, h("h3", {}, "Q1-3 최근 검사 판정별 1대당 고장"), hbars(byRes.map(r => ({label: `${r.k} (${num(r.n)}대)`, value: r.out, color: "var(--senior)", valueText: `${num(r.out, 2)}건`}))),
+        cap("공단 제원이 연결된 기기만. 검사 지적(조건부합격 등)이 있었다고 고장이 많다고 단정하지 않는다. 관측 3주 기준이다."))));
+  // Q2
+  root.append(h("h2", {}, "Q2 멈추면 누가 얼마나 피해를 보나"),
+    cap(`피해 추정에 쓴 고장: ${F.impact_used.map(r => `${KIND[r.kind]} ${num(r.n_timing)}건(대체값 ${num(r.n_fallback)}건)`).join(", ")}. 엘리베이터는 고령 이용, 에스컬레이터는 전체 이용을 센다. 사람 수가 아니라 이동 횟수(회) 기준의 상대 비교용 추정치다. 시각을 아는 고장 ${num(F.use_for_timing)}건 중 ${num(F.use_for_timing - sumBy(F.impact_used, r => r.n_timing))}건은 그 역의 해당 시간대 이용 자료가 없어 빠진다.`),
+    h("div", {class: "grid2"}, [["EV", "var(--senior)", "고령 이용 추정"], ["ES", "var(--others)", "전체 이용 추정"]].map(([kd, c, who]) => {
+      const top = [...UP].filter(r => r.kind === kd).sort((a, b) => b.impact_sum - a.impact_sum).slice(0, 12);
+      return h("div", {}, h("h3", {}, `Q2-1 ${KIND[kd]} 피해 추정 상위 ${top.length}(${who})`),
+        hbars(top.map(r => ({label: shortNm(r.elevator_nm).replace(/^[^-]*-/, ""), value: r.impact_sum, color: c, tip: `${shortNm(r.elevator_nm)} · 고장 ${r.n_outage_timing}건(시각 아는 건)`}))));
+    })));
+  // Q3
+  const grades = [1, 2, 3, 4, 5], gk = (g, k) => UP.filter(r => r.grade === g && r.kind === k).length;
+  const gnm = Object.fromEntries(UP.map(r => [r.grade, r.grade_nm]));
+  root.append(h("h2", {}, "Q3 어디부터 고치나"),
+    h("div", {class: "grid2"},
+      h("div", {}, h("h3", {}, "Q3-2 등급 × 종류별 승강기 수"),
+        table([["등급", r => r, false, v => `${v}. ${gnm[v] ?? ""}`], ["엘리베이터", r => gk(r, "EV"), true, v => v ? num(v) : "–"], ["에스컬레이터", r => gk(r, "ES"), true, v => v ? num(v) : "–"]], grades, 300, {sortable: false}),
+        cap("1등급은 엘리베이터만 받는다. 엘리베이터가 멈추면 휠체어·고령자의 계단 없는 길이 끊기지만, 에스컬레이터 옆에는 계단이 있다.")),
+      h("div", {}, h("h3", {}, "등급 규칙(v_unit_priority의 CASE)"),
+        table([["등급", r => r[0], false, v => `${v}. ${gnm[v] ?? ""}`], ["조건", r => r[1]]], S.grade_rules, 400, {sortable: false, wrapCols: [1]}))),
+    why("왜 가중치 점수가 아니라 규칙인가", S.why_rule),
+    h("div", {class: "grid2"}, [["EV", 10, "Q3-1a 엘리베이터 최우선 10대"], ["ES", 5, "Q3-1b 에스컬레이터 최우선 5대(전체 20대는 역 관리자 화면)"]].map(([kd, n, ttl]) => {
+      const top = UP.filter(r => r.kind === kd).slice(0, n);
+      return h("div", {}, h("h3", {}, ttl), table([["순위", r => top.indexOf(r) + 1, true, v => v], ["등급", r => r.grade, false, v => `${v}등급`], ["역사", r => r.complex_nm], ["승강기", r => shortNm(r.elevator_nm)], ["고장", r => r.n_outage, true, v => num(v)]], top, 420, {sortable: false}));
+    })),
+    h("h3", {}, "등급 분포"), hbars(grades.flatMap(g => [["EV", "var(--senior)"], ["ES", "var(--others)"]].map(([k, c]) => ({label: `${g}등급 ${k}`, value: gk(g, k), color: c})))));
+  // 부록: 군집(대상별 최신 회차)
+  const runs = D.cluster_runs || [], cAll = D.cluster;
+  root.append(h("h2", {}, "부록: 기기 위험군(k-means 군집)"));
+  if (!runs.length) root.append(alertBox("info", "군집 결과가 없습니다."));
+  else {
+    if (!runs.some(r => r.key === ST.clRun)) ST.clRun = runs[0].key;
+    root.append(cap("군집은 [강의 범위 밖: 모델 일반 지식]이라 정비 순서는 위의 SQL 등급으로 정하고, 군집은 기기들이 어떤 무리로 나뉘는지 설명하는 데만 쓴다. 입력은 연속 연식(일 단위), log(1 + 고장 횟수), log(1 + 피해 추정) 세 개다. 0/1 값인 검사 지적은 공간을 둘로 쪼개 버려서 입력에서 빼고 표에만 참고로 둔다. 고장 0회 기기는 '안전'이 아니라 '3주 동안 고장이 관측되지 않음'이다."));
+    const ctl = h("div", {class: "btns", role: "group", "aria-label": "군집 대상"}), out = h("div");
+    root.append(ctl, out);
+    const color = no => D.colors.series[(no - 1) % D.colors.series.length];
+    const mean = (a, f) => { const v = a.map(f).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+    const draw = () => {
+      ctl.replaceChildren(...runs.map(r => h("button", {class: "btn", type: "button", "aria-pressed": ST.clRun === r.key ? "true" : "false", onclick: () => { ST.clRun = r.key; draw(); }},
+        `${r.label} ${num(r.n)}대 · 실루엣 ${Number(r.silhouette).toFixed(3)}`)));
+      const run = runs.find(r => r.key === ST.clRun), cr = cAll.filter(r => r.run_id === run.run_id);
+      const cl = groupBy(cr, "cluster_no"), nos = Object.keys(cl).map(Number).sort((a, b) => a - b);
+      const who = run.key === "ev" ? "고령 이동" : run.key === "es" ? "전체 이동" : "이동";
+      out.replaceChildren(
+        cap(`회차 ${run.run_id} · ${fmtTs(run.run_at)} · 대상 ${run.label} ${num(run.n)}대 · k=${run.k} · 실루엣 ${Number(run.silhouette).toFixed(3)} · 입력 지표: ${run.features}. 실루엣은 -1~1이고 클수록 무리가 또렷하다.`),
+        legend(nos.map(no => [`${no}. ${cl[no][0].cluster_nm} (${num(cl[no].length)}대)`, color(no)])),
+        chart(scatter({pts: cr.filter(r => r.age_years_cont != null).map(r => ({x: Number(r.age_years_cont), y: Math.log1p(r.n_outage), c: color(r.cluster_no), tip: `${r.cluster_nm} · 연식 ${num(r.age_years_cont, 1)}년 · 고장 ${r.n_outage}회 · 피해 추정 ${num(r.impact_sum)}회 ${who}`})),
+          xTitle: "설치 후 경과(년, 일 단위)", yTitle: "고장 횟수(로그 눈금)", xTicks: [0, 10, 20, 30, 40].map(v => ({v, l: `${v}`})), yTicks: [0, 1, 3, 10, 30].map(v => ({v: Math.log1p(v), l: `${v}회`}))})),
+        cap("점 하나가 기기 한 대다. 고장 횟수가 정수라 겹치지 않게 세로로만 조금 흔들었다. 세 번째 입력(피해 추정)은 그림에 없고 아래 표에 평균으로 있다."),
+        table([["위험군", r => r.no, false, (v, r) => `${v}. ${r.nm}`], ["기기", r => r.n, true, v => num(v)], ["연식(년)", r => r.age, true], ["고장(회)", r => r.out, true], ["고장 일수", r => r.days, true],
+          [`피해 추정(${who})`, r => r.imp, true, v => num(v)], ["검사 지적(%, 참고)", r => r.insp, true]],
+          nos.map(no => { const a = cl[no]; return {no, nm: a[0].cluster_nm, n: a.length, age: mean(a, r => Number(r.age_years_cont)), out: mean(a, r => r.n_outage), days: mean(a, r => r.n_outage_days), imp: mean(a, r => Number(r.impact_sum)), insp: 100 * mean(a, r => r.inspect_issue)}; }), 400, {sortable: false}));
+    };
+    draw();
+  }
+  // 보조: 역사 단위
+  const daily = D.daily, co = D.complex_outage;
+  const days = [...new Set(daily.map(r => r.day))].sort(), get = (d, kd) => daily.find(r => r.day === d && r.kind === kd);
+  const cats = days.map(d => fmtTs(d, "md"));
+  const series = [["EV", "var(--s0)"], ["ES", "var(--s1)"]].map(([kd, c]) => ({name: KIND[kd], color: c, values: days.map(d => get(d, kd)?.n_outage || 0)}));
+  root.append(h("details", {}, h("summary", {}, "보조(역사 단위): 일별 고장 추이와 역사별 누적 — 12/3 이전 설계의 지표"),
+    h("h3", {}, "일별 새로 시작된 고장(시작 시각을 아는 건)"), legend(series.map(sr => [sr.name, sr.color])), chart(stackedBars({cats, series, yTitle: "새로 시작된 고장(건)", height: 260})),
+    h("h3", {}, "Q2-2 역사별 고장 누적 시간 상위 20"), hbars(co.map(r => ({label: r.complex_nm, value: r.outage_hours, color: "var(--accent)", valueText: `${num(r.outage_hours)}시간`, tip: `${r.n_outage}건 · 승강기 ${r.n_elevator}대`}))),
+    cap("보수 시간은 일괄 종료 때문에 상한값이 섞여 있어 기기 순위에는 쓰지 않는다. 역사 단위로 처음 설계했을 때의 지표로, 비교를 위해 남겨 둔다.")),
+    src(S.src.query));
+}};
+
+// ═════════════════════════ DB 구현 6: 수집·한계
+PAGES.collect = {render(root) {
+  const p = D.period, gaps = D.collect_gap, ls = D.load_summary;
+  root.append(h("p", {class: "lead"}, "공개 API는 '지금'만 알려 주므로 매시간 스냅샷을 받아 DB에 쌓았다. 모든 적재는 load_log에 기록되고, 고장 정제 규칙의 공백 판정도 이 기록을 읽는다."),
+    figs([["수집 시작", fmtTs(p.first_at), "", null], ["마지막 수집", fmtTs(p.last_at), "", "12/6 마감(12/7 결정), 수치 고정"], ["상태 스냅샷", num(p.n_snapshots), "회", "승강기 가동현황 기준"],
+      ["수집 공백(70분 초과)", num(gaps.length), "곳", "공백 직후 시작한 고장은 시각 계산에서 뺀다", gaps.length > 0]]),
+    h("div", {class: "grid2"},
+      h("div", {}, h("h2", {}, "적재 기록 요약(load_log)"), table([["출처", r => r.source, false, v => h("code", {}, v)], ["결과", r => r.result], ["횟수", r => r.n, true, v => num(v)], ["처음", r => r.first_at, false, v => fmtTs(v)], ["마지막", r => r.last_at, false, v => fmtTs(v)]], ls, 360)),
+      h("div", {}, h("h2", {}, "수집 공백"), gaps.length ? table([["마지막 수집", r => r.prev_at, false, v => fmtTs(v)], ["수집 재개", r => r.run_at, false, v => fmtTs(v)], ["공백", r => r.gap_min, true, m => `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`]], gaps, 300) : alertBox("ok", "수집 공백이 없습니다."),
+        cap("공백 동안(PC 꺼짐 등)은 승강기 상태 변화를 관측하지 못했다. 공백을 보간하지 않고 표시만 붙였다(R5)."))));
+  const ht = D.hourly_total;
+  if (ht.length) {
+    const slots = [...new Set(ht.map(r => r.hour_slot))].sort((a, b) => a - b), cats = slots.map(SLOTS_LABEL), get = (d, sl) => ht.find(r => r.day_type === d && r.hour_slot === sl);
+    const series = [["평일", "var(--s0)"], ["주말", "var(--s1)"]].map(([d, c]) => ({name: d, color: c, values: slots.map(sl => get(d, sl)?.senior_pct ?? null)}));
+    root.append(h("h2", {}, "노인 이동은 낮 시간대에 몰린다(2025년, 1~8호선 전체)"), legend(series.map(sr => [sr.name, sr.color])),
+      chart(lines({cats, series, yTitle: "노인 비중(%)", tipFn: (i, sr) => { const r = get(sr.name, slots[i]); return `${sr.name} · ${cats[i]} · 노인 비중 ${r.senior_pct}% · 노인 ${num(r.senior)}회 · 전체 ${num(r.total)}회`; }})),
+      cap(`비중 = 노인 이동 ÷ 전체 이동. 이동은 ${MOVES}. 같은 고장이라도 낮에 멈추면 고령자 피해가 커지는 이유다.`));
+  }
+  root.append(h("h2", {}, "알아 둘 한계와 짧은 답"),
+    table([["한계", r => r[0]], ["짧은 답", r => r[1]]], S.limits, 500, {sortable: false, wrapCols: [1]}),
+    why("하지 않기로 한 것", S.out_of_scope),
+    src(S.src.collect));
+}};
+
+//__SCREENS__
 
 // ───────────────────────── 시작
-const PAGES = {"교통약자": pageRider, "역 관리자": pageManager, "데이터·수집 현황": pageData};
-document.getElementById("banner").append(alertBox("info", `<span class="snap">📌 이 파일은 <b>${esc(DATA.exported_at)}</b>에 DB에서 내보낸 정적 대시보드입니다. 서버·MySQL·인터넷 없이 열리며, 승강기 상태와 '지금'은 마지막 수집 시각 <b>${esc(fmtTs(D.period.last_at, "kr"))}</b> 기준입니다.</span>`));
-const nav = document.getElementById("nav");
-function show(v) {
-  ST.view = v;
-  for (const b of nav.children) b.setAttribute("aria-pressed", b.textContent === v);
-  const page = document.getElementById("page"); page.replaceChildren(); PAGES[v](page);
+for (const id of ORDER) if (!PAGES[id]) PAGES[id] = {render: root => root.append(alertBox("info", `${NAMES[id]} 화면은 준비 중입니다.`))};
+document.getElementById("foot").append(
+  h("p", {}, `이 파일은 ${D.exported_at}에 MySQL에서 내보낸 정적 화면입니다. 승강기 상태와 '지금'은 마지막 수집 시각 ${fmtTs(D.period.last_at, "kr")} 기준입니다. 서버·인터넷 없이 열립니다.`),
+  h("p", {}, "설계 문서 전체는 같은 폴더의 ", h("a", {href: "읽기가이드.html"}, "읽기가이드.html"), "에서 볼 수 있습니다. 키보드 ← → 로 이전·다음 화면으로 넘어갑니다."));
+go((location.hash || "#overview").slice(1), false);
 }
-for (const v of Object.keys(PAGES)) nav.append(h("button", {type: "button", onclick: () => show(v)}, v));
-show(ST.view);
 </script>
 </body>
 </html>
