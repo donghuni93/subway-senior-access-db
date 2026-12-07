@@ -397,13 +397,18 @@ FROM (
 GROUP BY q.elevator_no, q.kind;
 
 -- 군집(위험군 분류) 입력: 공단 제원이 연결된 승강기 1대 1행(05_코드/analysis.py가 읽는다).
---   inspect_issue = 최근 검사 판정이 조건부·조건후·보완후 합격 또는 불합격(지적 사항이 있었음).
+--   age_years_cont = 일 단위 연속 연식(정수 연식의 이산화·줄무늬 방지), impact_sum = Q2 피해 합계.
+--   inspect_issue = 최근 검사 판정이 조건부·조건후·보완후 합격 또는 불합격(요약표 참고용, 이진 변수라 K-means 입력 제외).
 CREATE OR REPLACE VIEW v_elevator_features AS
-SELECT elevator_no, kesa_no, kind, complex_id, complex_nm, age_years,
-       last_result IN ('조건부합격', '조건후합격', '보완후합격', '불합격') AS inspect_issue,
-       n_outage, n_outage_days
-FROM v_unit_outage
-WHERE kesa_no IS NOT NULL AND age_years IS NOT NULL;
+SELECT u.elevator_no, u.kesa_no, u.kind, u.complex_id, u.complex_nm, u.age_years,
+       ROUND(DATEDIFF(p.last_at, u.install_date) / 365.25, 2) AS age_years_cont,
+       u.last_result IN ('조건부합격', '조건후합격', '보완후합격', '불합격') AS inspect_issue,
+       u.n_outage, u.n_outage_days,
+       COALESCE(i.impact_sum, 0) AS impact_sum
+FROM v_unit_outage u
+CROSS JOIN v_collect_period p
+LEFT JOIN v_unit_impact i ON i.elevator_no = u.elevator_no
+WHERE u.kesa_no IS NOT NULL AND u.age_years IS NOT NULL;
 
 -- Q3. 승강기 1대 1행 정비 우선순위: 고장(Q1) × 피해(Q2) × 대체 여유 + 최신 위험군(v_cluster_latest, 참고).
 --   대체 여유 n_alt: 엘리베이터 = 같은 역사의 다른 엘리베이터 대수, 에스컬레이터 = 설치현황(es_registry)에서 같은 역·

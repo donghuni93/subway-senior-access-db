@@ -19,9 +19,11 @@ def raw(n=6, **over):
         "kesa_no": [f"K{i}" for i in range(1, n + 1)],
         "kind": ["EV", "ES"] * (n // 2) + ["EV"] * (n % 2),
         "age_years": [float(3 + i) for i in range(n)],
+        "age_years_cont": [float(3.2 + i) for i in range(n)],
         "inspect_issue": [0, 1] * (n // 2) + [0] * (n % 2),
         "n_outage": [0] * n,
         "n_outage_days": [0] * n,
+        "impact_sum": [0.0] * n,
     }
     d.update(over)
     return pd.DataFrame(d)
@@ -57,23 +59,25 @@ def test_collected_hours():
 
 
 def test_usable_features_drops_outage_before_72_hours():
-    f = a.prepare(raw(n_outage=[0, 1, 0, 3, 0, 5], n_outage_days=[0, 1, 0, 2, 0, 4]))
+    f = a.prepare(raw(n_outage=[0, 1, 0, 3, 0, 5], n_outage_days=[0, 1, 0, 2, 0, 4],
+                      impact_sum=[0, 100, 0, 500, 0, 900]))
     short = a.usable_features(f, a.MIN_COLLECT_HOURS - 0.1)
-    assert short == ["age_years", "inspect_issue"]
+    assert short == ["age_years_cont"]
     assert set(a.OUTAGE_FEATURES) <= set(a.usable_features(f, a.MIN_COLLECT_HOURS))
 
 
 def test_usable_features_drops_zero_variance():
-    f = a.prepare(raw())  # 고장 지표가 모두 0
-    assert a.usable_features(f, 1000) == ["age_years", "inspect_issue"]
+    f = a.prepare(raw())  # 고장·피해 지표가 모두 0
+    assert a.usable_features(f, 1000) == ["age_years_cont"]
 
 
 def test_excluded_features_reports_reason():
-    f = a.prepare(raw())  # 고장 지표가 모두 0
+    f = a.prepare(raw())  # 고장·피해 지표가 모두 0
     d = a.excluded_features(f, 10)
-    assert set(d) == {"log_outage"}
+    assert set(d) == {"log_outage", "log_impact"}
     assert "분산 0" in d["log_outage"] and "72h" in d["log_outage"]
-    g = a.prepare(raw(n_outage=[0, 1, 0, 3, 0, 5], n_outage_days=[0, 1, 0, 2, 0, 4]))
+    g = a.prepare(raw(n_outage=[0, 1, 0, 3, 0, 5], n_outage_days=[0, 1, 0, 2, 0, 4],
+                      impact_sum=[0, 100, 0, 500, 0, 900]))
     assert a.excluded_features(g, 10)["log_outage"] == "수집 10.0h < 72h"  # 분산은 있음: 72시간 규칙만
     assert a.excluded_features(g, 100) == {}
     used = a.usable_features(g, 10)
