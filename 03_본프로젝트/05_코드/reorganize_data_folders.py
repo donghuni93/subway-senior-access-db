@@ -8,7 +8,7 @@ raw·snapshots는 보호 구역이라 Claude가 옮기지 않는다. 사용자�
     uv run python 03_본프로젝트/05_코드/reorganize_data_folders.py           # 미리보기(아무것도 옮기지 않음)
     uv run python 03_본프로젝트/05_코드/reorganize_data_folders.py --apply   # 실제 이동
 실행한 뒤 preprocess.py 등 경로를 쓰는 코드, guard_paths 훅, 문서의 경로를 함께 고친다.
-결정 근거: 03_본프로젝트/01_문서/데이터_재선정_결정.md
+결정 근거: 03_본프로젝트/01_문서/1202_데이터_재선정_결정.md
 """
 
 import shutil

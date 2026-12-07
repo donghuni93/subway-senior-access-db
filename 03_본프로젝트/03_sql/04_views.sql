@@ -56,7 +56,7 @@ JOIN elevator e USING (elevator_no)
 JOIN v_station v USING (station_no)
 CROSS JOIN v_collect_period p;
 
--- 12/7 기기 단위. 고장 1건 + 팀원 고장 정제 규칙(R1~R6) 표시(01_문서/고장정제_규칙.md, 05_코드/preprocess_outage.py와 같은 계산).
+-- 12/7 기기 단위. 고장 1건 + 팀원 고장 정제 규칙(R1~R6) 표시(01_문서/1206_고장정제_규칙.md, 05_코드/preprocess_outage.py와 같은 계산).
 --   원본 행은 지우지 않고 표시만 한다. 표시는 outage와 수집 기록(load_log)으로 계산할 수 있는 유도 값이라
 --   테이블에 저장하지 않고 뷰로 구한다(유도 속성, 04장 p.19). 지표마다 쓰는 행을 고른다:
 --     고장 횟수·고장 일수 = use_for_count = 1(수집 전부터 고장이던 건만 뺀다)
@@ -204,7 +204,7 @@ HAVING COUNT(DISTINCT b.elevator_no) = n.n_ev;
 --     3 EV 비가동 발생   4 에스컬레이터(ES)만 비가동 발생   5 관측된 비가동 없음
 --   정렬(우선 관리 순서, 03_queries.sql Q3-4): grade, ev_count_per_ev DESC, ev_days_per_ev DESC, senior_weekday DESC
 --   (12/7 변경: 관측 비가동 시간은 원천이 복구를 하루 한 번꼴로 몰아 기록해 실제보다 길게 잡히므로
---    (01_문서/고장데이터_일괄종료_분석.md) 정렬에서 빼고 참고 열로만 둔다. 횟수·일수는 v_outage_flagged의 use_for_count = 1)
+--    (01_문서/1206_고장데이터_일괄종료_분석.md) 정렬에서 빼고 참고 열로만 둔다. 횟수·일수는 v_outage_flagged의 use_for_count = 1)
 CREATE OR REPLACE VIEW v_priority AS
 SELECT c.complex_id, c.complex_nm,
        COALESCE(e.n_ev, 0)                                     AS n_ev,
@@ -318,7 +318,7 @@ FROM v_senior_est_hour
 GROUP BY complex_id, ride_date, day_type;
 
 -- ───────────── 12/7 기기 단위 정비 우선순위 (Q1 무엇이 자주 멈추나 → Q2 멈추면 누가 피해 → Q3 어디부터 고치나)
--- 결정: docs/intent/기기단위_구현범위_결정.md. 저장은 정규화된 테이블에, 분석은 이 뷰들로 펼쳐 본다(07장 p.105-106).
+-- 결정: 03_본프로젝트/01_문서/1207_기기단위_구현범위_결정.md. 저장은 정규화된 테이블에, 분석은 이 뷰들로 펼쳐 본다(07장 p.105-106).
 
 -- Q1. 승강기 1대 1행: 공단 제원·업체·제조사 + 고장 횟수·고장 일수(v_outage_flagged의 use_for_count = 1).
 --   공단 번호를 못 찾은 승강기도 나오도록 외부 조인한다(07장 p.77-79). 연식은 공단 설치일부터 마지막 수집 시각까지의 만 연수.
@@ -415,7 +415,7 @@ WHERE kesa_no IS NOT NULL AND age_years IS NOT NULL;
 --     2 고장 3회 이상 또는 7일 이상 장기 보수   3 고장 1~2회
 --     4 고장 없음이나 대체 EV 없음·설치 20년 이상·검사 지적   5 그 외
 --   정렬(03_queries.sql Q3-1, db.UNIT_PRIORITY_ORDER): grade, n_outage DESC, n_outage_days DESC, impact_sum DESC
---   보수 시간은 원천의 일괄 복구 기록 때문에 순위에 쓰지 않는다(01_문서/고장데이터_일괄종료_분석.md).
+--   보수 시간은 원천의 일괄 복구 기록 때문에 순위에 쓰지 않는다(01_문서/1206_고장데이터_일괄종료_분석.md).
 CREATE OR REPLACE VIEW v_unit_priority AS
 SELECT z.*,
        CASE WHEN z.kind = 'EV' AND (z.ev_cut = 1 OR (z.n_alt = 0 AND (z.n_outage > 0 OR z.is_down_now = 1))) THEN 1

@@ -3,7 +3,7 @@
 -- 실행: mysql --login-path=endb < 03_sql/01_schema.sql
 -- 제안서 표 5의 9개 릴레이션에서 출발해 실제 API 응답과 설계 변경(ver2·12/7 기기 단위)을 거쳐 테이블 20개가 되었다. 변경 이유는 02_설계/03_릴레이션스키마.md 참고.
 -- 12/7 기기 단위 전환: 공단 기기 정보 4개(maint_company, manufacturer, elevator_spec, es_registry)를 더하고
---   elevator.kesa_no, cluster_result(기기 단위)를 바꿨다 → 테이블 20개. 결정: docs/intent/기기단위_구현범위_결정.md
+--   elevator.kesa_no, cluster_result(기기 단위)를 바꿨다 → 테이블 20개. 결정: 03_본프로젝트/01_문서/1207_기기단위_구현범위_결정.md
 
 DROP DATABASE IF EXISTS subway_access_db;
 CREATE DATABASE subway_access_db DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
