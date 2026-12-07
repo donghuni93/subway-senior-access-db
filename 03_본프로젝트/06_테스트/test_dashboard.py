@@ -59,3 +59,8 @@ def test_menu_lists_every_screen_once():
     pages = set(re.findall(r"PAGES\.(\w+)\s*=", TEMPLATE))
     assert len(ids) == len(set(ids))
     assert set(ids) | {"overview"} == pages
+
+
+def test_template_has_one_font_placeholder():
+    """글꼴(@font-face)은 export가 이 자리에 넣는다. 템플릿 자체에는 글꼴 파일이 없다."""
+    assert TEMPLATE.count("/*__FONT__*/") == 1

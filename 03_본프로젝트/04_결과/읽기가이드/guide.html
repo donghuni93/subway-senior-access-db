@@ -4734,6 +4734,13 @@ uv run pytest 03_본프로젝트/06_테스트                      # 테스트 7
 <li>메뉴 순서와 질의 번호는 사용자 확정 순서와 03_queries.sql 번호를 따르므로 바꾸지 않았다.</li>
 <li>pytest 107건, ruff 통과. 9개 화면 모두 3개 너비에서 오류 0건이다.</li>
 <li><strong>12/8 군집 개선 반영(사용자 요청)</strong>: 질의 결과의 부록 군집을 새 회차에 맞췄다. export는 대상별(전체·엘리베이터·에스컬레이터·고장 1회 이상) 최신 회차를 가져온다(회차 11·9·10·8). cluster_run에 대상 열이 없어 결과 기기의 종류와 고장 횟수로 대상을 가린다. 화면에서는 버튼으로 대상을 바꾼다. 산점도 가로축은 연속 연식이고, 평균표에는 새 입력(연식, 고장, 피해 추정)을 두고 검사 지적은 참고 열로만 남겼다. 개요 타임라인에 12/8을 더했다. <code>db.py</code>는 app.py가 쓰므로 고치지 않았다.</li>
+<li><strong>가독성 정리(사용자 요청, 12/8)</strong>:</li>
+<li>개요에서 글을 줄였다. 수치 카드는 4개, 공개 대 DB 표는 한 줄 설명만 남겼다. 결정 과정과 '왜 1대 단위인가'는 접었다.</li>
+<li>글꼴은 Noto Sans KR(SIL OFL 1.1)로 바꿨다. export 때 화면에 쓰인 글자만 잘라 woff로 HTML 안에 넣으므로, 발표 PC에 글꼴이 없어도 같게 보인다(약 185KB 증가). 소제목(h2)과 첫 문단의 강조어에는 형광펜 띠를 칠했다.</li>
+<li>한국어는 어절 단위로 줄을 바꾸게 했다(keep-all). 표 글자칸은 줄바꿈되고 숫자 칸만 한 줄로 둔다. 막대 이름은 '…'으로 자르지 않는다. 문단 최대 폭은 넓혔다.</li>
+<li>130자가 넘던 설명 문단 22곳을 짧은 글머리 목록으로 나눴다. 내용은 그대로다.</li>
+<li>군집 부록에는 visualize.py의 산점도·프로필 그림을 대상별로 넣었다(WebP로 줄임, 약 300KB). 질의 결과 화면 맨 위에 Q1·Q2·Q3·군집으로 바로 가는 버튼을 두었다.</li>
+<li>pytest 108건, ruff 통과. 9개 화면 × 3개 너비에서 오류 0건이다.</li>
 </ul></section><section id="d_8a570da3ec"><h1>00 API 확인</h1><p class="cap"><code>02_설계/00_API확인.md</code> · 수집 대상 API 3종의 필드·건수·키 확인 결과.</p><h1>API 확인 결과 (2026-11-17 01시 실제 호출)</h1>
 <p>수집기: <code>05_코드/collect.py</code>, 원본: <code>07_데이터/1b_원본_수집/{source}/YYYYMMDD_HHMM.json.gz</code>, 수집 기록: <code>07_데이터/1b_원본_수집/collect_log.csv</code></p>
 <h2>1. 수집 대상 3종</h2>
@@ -16518,8 +16525,11 @@ dashboard_story.py에 있고, 이 스크립트는 db.py 질의 결과와 서술�
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import math
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16532,7 +16542,20 @@ from palette import LINE_COLORS, ROUTE_COLORS, SERIES, badge_ink
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / &quot;dashboard_template.html&quot;
 OUT = HERE.parents[1] / &quot;대시보드.html&quot;
+FIG_DIR = HERE.parent / &quot;04_결과&quot; / &quot;그림&quot;
+# 군집 대상(cluster_runs의 key)별로 visualize.py가 그린 그림. (파일, 설명)
+CLUSTER_FIGS = {
+    &quot;all&quot;: [(&quot;q3_cluster_scatter.png&quot;, &quot;전체 기기 군집(주성분 2축)&quot;), (&quot;q3_cluster_profile.png&quot;, &quot;위험군별 입력 지표 평균&quot;)],
+    &quot;ev&quot;: [(&quot;q3_cluster_scatter_ev_es.png&quot;, &quot;엘리베이터·에스컬레이터를 따로 군집한 결과&quot;)],
+    &quot;es&quot;: [(&quot;q3_cluster_scatter_ev_es.png&quot;, &quot;엘리베이터·에스컬레이터를 따로 군집한 결과&quot;)],
+    &quot;broken&quot;: [(&quot;q3_cluster_scatter_broken.png&quot;, &quot;고장 1회 이상 기기만 군집&quot;),
+               (&quot;q3_cluster_scatter_ev_es_broken.png&quot;, &quot;고장 1회 이상, 엘리베이터·에스컬레이터 따로&quot;)],
+}
 PLACEHOLDER = &quot;/*__DATA__*/null&quot;
+FONT_PLACEHOLDER = &quot;/*__FONT__*/&quot;
+# 본문 글꼴 Noto Sans KR(가변, SIL OFL 1.1). 화면에 쓰인 글자만 잘라 HTML 안에 넣는다. 없으면 시스템 글꼴로 대신한다.
+FONT_CANDIDATES = [Path(os.environ.get(&quot;WINDIR&quot;, &quot;C:/Windows&quot;)) / &quot;Fonts&quot; / &quot;NotoSansKR-VF.ttf&quot;,
+                   Path(os.environ.get(&quot;LOCALAPPDATA&quot;, &quot;&quot;)) / &quot;Microsoft/Windows/Fonts/NotoSansKR-VF.ttf&quot;]
 
 
 def _cell(v):
@@ -16668,6 +16691,27 @@ def flag_summary() -&gt; dict:
     return d
 
 
+def cluster_figs() -&gt; dict:
+    &quot;&quot;&quot;visualize.py의 군집 그림을 줄여(가로 1600px, WebP) data URI로. 같은 파일은 한 번만 넣고 이름으로 가리킨다.&quot;&quot;&quot;
+    from PIL import Image
+
+    images, figs = {}, {}
+    for key, items in CLUSTER_FIGS.items():
+        for fn, caption in items:
+            path = FIG_DIR / fn
+            if not path.is_file():
+                print(f&quot;알림: 그림 {fn}이 없어 넣지 않습니다.&quot;)
+                continue
+            if fn not in images:
+                im = Image.open(path).convert(&quot;RGB&quot;)
+                im.thumbnail((1600, 1600))
+                buf = io.BytesIO()
+                im.save(buf, &quot;WEBP&quot;, quality=82)
+                images[fn] = &quot;data:image/webp;base64,&quot; + base64.b64encode(buf.getvalue()).decode(&quot;ascii&quot;)
+            figs.setdefault(key, []).append({&quot;file&quot;: fn, &quot;caption&quot;: caption})
+    return {&quot;images&quot;: images, &quot;by_run&quot;: figs}
+
+
 def cluster_runs() -&gt; tuple[list, dict]:
     &quot;&quot;&quot;대상(전체·엘리베이터·에스컬레이터·고장 1회 이상)별 가장 최근 군집 회차와 그 기기별 결과.
 
@@ -16746,6 +16790,7 @@ def collect() -&gt; dict:
         &quot;maint_by_age&quot;: table(db.maint_by_age()),
         &quot;cluster&quot;: cluster,
         &quot;cluster_runs&quot;: runs,
+        &quot;cluster_figs&quot;: cluster_figs(),
         &quot;hourly_total&quot;: table(db.hourly_total()),
         &quot;collect_gap&quot;: table(db.collect_gap()),
         &quot;load_log&quot;: table(db.load_log(30)),
@@ -16755,13 +16800,40 @@ def collect() -&gt; dict:
     }
 
 
+def font_face(text: str) -&gt; str:
+    &quot;&quot;&quot;text에 쓰인 글자(+ 출력 가능한 ASCII)만 남긴 Noto Sans KR을 @font-face 한 줄로. 글꼴 파일이 없으면 빈 문자열.&quot;&quot;&quot;
+    src = next((p for p in FONT_CANDIDATES if p.is_file()), None)
+    if src is None:
+        print(&quot;알림: NotoSansKR-VF.ttf가 없어 글꼴을 넣지 않습니다(시스템 글꼴로 표시).&quot;)
+        return &quot;&quot;
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+
+    chars = {ord(c) for c in text if ord(c) &gt;= 0x20} | set(range(0x20, 0x7F))
+    opt = subset.Options()
+    opt.flavor = &quot;woff&quot;  # woff2는 brotli가 필요해 zlib 압축 woff를 쓴다
+    font = TTFont(src)
+    sub = subset.Subsetter(opt)
+    sub.populate(unicodes=chars)
+    sub.subset(font)
+    buf = io.BytesIO()
+    font.save(buf)
+    b64 = base64.b64encode(buf.getvalue()).decode(&quot;ascii&quot;)
+    return (&quot;/* Noto Sans KR (c) Google, SIL Open Font License 1.1, 이 화면에 쓰인 글자만 남긴 부분집합 */&quot;
+            f&#x27;@font-face{{font-family:&quot;NotoKR&quot;;src:url(data:font/woff;base64,{b64}) format(&quot;woff&quot;);&#x27;
+            &quot;font-weight:100 900;font-display:swap}&quot;)
+
+
 def main() -&gt; None:
     data = json.dumps(collect(), ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;))
     data = data.replace(&quot;&lt;/&quot;, &quot;&lt;\\/&quot;)  # 문자열 안의 &#x27;&lt;/script&gt;&#x27;가 스크립트 태그를 닫지 않게
     tpl = TEMPLATE.read_text(encoding=&quot;utf-8&quot;)
     if tpl.count(PLACEHOLDER) != 1:
         raise SystemExit(f&quot;템플릿에 자리표시자 {PLACEHOLDER!r}가 정확히 한 번 있어야 합니다.&quot;)
-    OUT.write_text(tpl.replace(PLACEHOLDER, data), encoding=&quot;utf-8&quot;)
+    if tpl.count(FONT_PLACEHOLDER) != 1:
+        raise SystemExit(f&quot;템플릿에 글꼴 자리표시자 {FONT_PLACEHOLDER!r}가 정확히 한 번 있어야 합니다.&quot;)
+    html = tpl.replace(PLACEHOLDER, data)
+    OUT.write_text(html.replace(FONT_PLACEHOLDER, font_face(html)), encoding=&quot;utf-8&quot;)
     print(f&quot;저장: {OUT} ({OUT.stat().st_size / 1024:,.0f} KB)&quot;)
 
 
@@ -16822,16 +16894,14 @@ VIEW_ROLE = {
 }
 
 # ───────────────────────── 개요
-ONE_LINE = (&quot;공개 API는 &#x27;지금 멈춘 승강기&#x27;만 알려 준다. 그래서 서울 지하철 승강기의 상태를 3주 동안 매시간 저장해 &quot;
-            &quot;고장 이력을 직접 만들었다. 여기에 공단 제원과 이용객 수를 연결해 &#x27;어느 기기부터 고칠지&#x27;를 정하는 DB다.&quot;)
+ONE_LINE = (&quot;공개 API는 &#x27;지금 멈춘 승강기&#x27;만 알려 준다. 그래서 고장 이력을 3주 동안 직접 쌓고, 공단 제원·이용객 수와 &quot;
+            &quot;키로 이어 &#x27;어느 승강기부터 고칠지&#x27; 정하는 DB를 만들었다.&quot;)
 MESSAGE = &quot;승강기 고장 1건이 고령자에게 얼마나 무거운가&quot;
-PUBLIC_VS_NOT = [
-    (&quot;지금 이 승강기가 &#x27;사용가능&#x27;인지 &#x27;보수중&#x27;인지(실시간 1줄)&quot;, &quot;지난 3주 동안 몇 번, 언제 멈췄는지(이력)&quot;),
-    (&quot;역별 승하차 인원(파일)&quot;, &quot;고장 시각에 몇 명이 그 역을 지나갔는지&quot;),
+PUBLIC_VS_NOT = [  # (공개된 것, 이 DB가 만든 것)
+    (&quot;승강기의 지금 상태(실시간 1줄)&quot;, &quot;3주 동안 몇 번, 언제 멈췄나&quot;),
+    (&quot;역별 승하차 인원&quot;, &quot;고장 시각에 그 역을 지난 이용객&quot;),
     (&quot;공단 승강기 제원(연식·업체·검사)&quot;, &quot;고장 기록과 제원을 같은 기기로 묶은 자료&quot;),
 ]
-WHY_DB = (&quot;오른쪽 칸은 어디에서도 구할 수 없다. 매시간 스냅샷을 쌓고, 서로 다른 출처를 같은 승강기·같은 역 기준으로 &quot;
-          &quot;묶어야 비로소 생긴다. 그래서 이 프로젝트에서 DB는 흩어진 자료를 키로 묶어 새 정보를 만드는 곳이다.&quot;)
 QUESTIONS = [
     (&quot;Q1&quot;, &quot;무엇이 자주 멈추나&quot;, &quot;기기별 고장 횟수·고장 일수, 업체·연식·검사와의 관계&quot;, &quot;v_unit_outage&quot;),
     (&quot;Q2&quot;, &quot;멈추면 누가 얼마나 피해를 보나&quot;, &quot;고장 시각의 이용객 추정(EV는 고령, ES는 전체)&quot;, &quot;v_unit_impact&quot;),
@@ -16893,12 +16963,17 @@ LINK_HISTORY = [  # DB에 남지 않은 과거 매칭 결과(요구사항명세�
     (&quot;역 매칭: 외부코드로&quot;, &quot;278개 중 113개&quot;, &quot;역코드를 정수로 바꿔 맞추니 278개 모두 연결&quot;),
     (&quot;이름이 바뀐 승강기&quot;, &quot;2,766행&quot;, &quot;일련번호가 같으면 한 대로 합쳐 2,751대(R1, 15쌍)&quot;),
 ]
-WHY_ONE_SIDE_FK = (&quot;승강기와 공단 제원은 1:1이고, 양쪽 모두 짝 없는 기기가 있어 선택적 참여(부분 참여)다. 필수 참여 쪽만 외래키를 받는 &quot;
-                   &quot;규칙 4-2와 두 릴레이션을 합치는 4-3(모두 필수일 때)은 쓸 수 없다. 서로 외래키를 주고받는 4-1은 중복이 생기므로&quot;
-                   &quot;(08장 p.45-46) 외래키를 elevator 한쪽에만 두었다. 강의 규칙에 없는 변형이라, 1:1은 그 외래키에 대체키 지정 &quot;
-                   &quot;UNIQUE(07장 p.13)를 걸어 DB가 지키게 했다.&quot;)
-WHY_NO_FK_ES = (&quot;에스컬레이터 설치현황의 일련번호 중 일부는 공단 목록에 없다. 외래키 값은 참조하는 릴레이션에 있어야 하므로(참조 무결성) &quot;
-                &quot;외래키를 걸 수 없다. 이 열은 기본키(serial_no)로 개체 무결성만 지키고, 공단 제원과는 뷰에서 serial_no = kesa_no로 조인한다.&quot;)
+WHY_ONE_SIDE_FK = [
+    &quot;승강기와 공단 제원은 1:1이고, 양쪽 모두 짝 없는 기기가 있는 선택적 참여(부분 참여)다.&quot;,
+    &quot;필수 참여 쪽만 외래키를 받는 규칙 4-2, 두 릴레이션을 합치는 4-3(모두 필수일 때)은 쓸 수 없다.&quot;,
+    &quot;서로 외래키를 주고받는 4-1은 중복이 생기므로(08장 p.45-46) 외래키를 elevator 한쪽에만 두었다.&quot;,
+    &quot;강의 규칙에 없는 변형이라, 그 외래키에 UNIQUE(대체키, 07장 p.13)를 걸어 1:1을 DB가 지키게 했다.&quot;,
+]
+WHY_NO_FK_ES = [
+    &quot;설치현황 일련번호 중 일부는 공단 목록에 없다.&quot;,
+    &quot;외래키 값은 참조하는 릴레이션에 있어야 하므로(참조 무결성) 외래키를 걸 수 없다.&quot;,
+    &quot;그래서 기본키(serial_no)로 개체 무결성만 지키고, 공단 제원과는 뷰에서 serial_no = kesa_no로 조인한다.&quot;,
+]
 UNLINKED_REASON = (&quot;못 이은 기기는 일련번호가 공단 목록에 없거나(새로 설치·임시 정거장 등), 설치현황에서 호기를 찾지 못한 경우&quot;
                    &quot;(건물측 관리, 1200형 표기 등)다. 외부 조인으로 결과에는 남긴다.&quot;)
 
@@ -16907,14 +16982,18 @@ NORMALIZE = {
     &quot;before_cols&quot;: [&quot;kesa_no&quot;, &quot;설치일&quot;, &quot;검사판정&quot;, &quot;업체코드&quot;, &quot;업체명&quot;, &quot;제조사코드&quot;, &quot;제조사명&quot;],
     &quot;fd&quot;: [&quot;kesa_no → maint_cd, maint_cd → maint_nm이므로 maint_nm은 kesa_no에 이행적으로 종속&quot;,
            &quot;kesa_no → maker_cd, maker_cd → maker_nm이므로 maker_nm은 kesa_no에 이행적으로 종속&quot;],
-    &quot;why&quot;: (&quot;공단 원본은 기기 행마다 업체명·제조사명을 반복한다. 기본키 kesa_no가 단일 속성이라 2NF는 만족하지만 이행적 함수 &quot;
-            &quot;종속 때문에 3NF에서 걸리고(09장 p.34-37), 업체명이 바뀌면 수백 행을 고쳐야 한다(갱신 이상, 09장 p.7). 그래서 &quot;
-            &quot;업체·제조사를 따로 뗐다. 나눈 뒤에는 maint_cd·maker_cd가 결정자이자 기본키라 BCNF다. 이름 대신 코드를 키로 둔 것은 &quot;
-            &quot;같은 이름에 코드가 여럿인 제조사가 있어서다.&quot;),
-    &quot;verdict&quot;: (&quot;ridership_profile을 뺀 19개 테이블은 모든 결정자가 후보키라 BCNF다(09장 p.40). ridership_profile은 &quot;
-                &quot;(complex_id, day_type) → n_days 부분 함수 종속이 있어 2NF부터 만족하지 않는다. 화면 조회를 빠르게 하려고 &quot;
-                &quot;ridership을 미리 집계해 둔 반정규화(물리적 설계, 08장 p.68)로 일부러 남겼고, 원본에서 언제든 다시 만들 수 있다. &quot;
-                &quot;집계 테이블을 둘지는 [강의 범위 밖: 모델 일반 지식] 판단이다.&quot;),
+    &quot;why&quot;: [
+        &quot;공단 원본은 기기 행마다 업체명·제조사명을 반복한다.&quot;,
+        &quot;기본키 kesa_no가 단일 속성이라 2NF는 만족하지만, 이행적 함수 종속 때문에 3NF에서 걸린다(09장 p.34-37).&quot;,
+        &quot;업체명이 바뀌면 수백 행을 고쳐야 한다(갱신 이상, 09장 p.7). 그래서 업체·제조사를 따로 뗐다.&quot;,
+        &quot;나눈 뒤에는 maint_cd·maker_cd가 결정자이자 기본키라 BCNF다. 같은 이름에 코드가 여럿인 제조사가 있어 이름 대신 코드를 키로 둔다.&quot;,
+    ],
+    &quot;verdict&quot;: [
+        &quot;ridership_profile을 뺀 19개 테이블은 모든 결정자가 후보키라 BCNF다(09장 p.40).&quot;,
+        &quot;ridership_profile은 (complex_id, day_type) → n_days 부분 함수 종속이 있어 2NF부터 만족하지 않는다.&quot;,
+        &quot;화면 조회를 빠르게 하려고 미리 집계해 둔 반정규화(물리적 설계, 08장 p.68)로 일부러 남겼다. 원본에서 언제든 다시 만들 수 있다.&quot;,
+        &quot;집계 테이블을 둘지는 [강의 범위 밖: 모델 일반 지식] 판단이다.&quot;,
+    ],
     &quot;src&quot;: &quot;03_본프로젝트/02_설계/04_정규화.md, 07_설계근거_추적표.md&quot;,
 }
 
@@ -16950,9 +17029,12 @@ GRADE_RULES = [  # (등급, 조건)
     (4, &quot;고장은 없지만 대체 엘리베이터 없음·설치 20년 이상·검사 지적 중 하나&quot;),
     (5, &quot;그 외&quot;),
 ]
-WHY_RULE = (&quot;가중치 점수(예: 고장 0.4 + 피해 0.3 …)는 가중치를 왜 그렇게 정했는지 설명할 수 없고, 3주 자료로 검증할 수도 없다. &quot;
-            &quot;그래서 &#x27;무장애 경로가 끊기는가 → 반복 고장인가 → 고장이 있었나 → 위험 요인이 있나&#x27; 순서의 규칙으로 등급을 나누고, &quot;
-            &quot;같은 등급 안에서만 고장 횟수, 고장 일수, 피해 추정 순으로 줄을 세운다. 보수 시간은 원천의 일괄 복구 기록 때문에 쓰지 않는다.&quot;)
+WHY_RULE = [
+    &quot;가중치 점수(예: 고장 0.4 + 피해 0.3 …)는 가중치를 왜 그렇게 정했는지 설명할 수 없고, 3주 자료로 검증할 수도 없다.&quot;,
+    &quot;그래서 &#x27;경로가 끊기는가 → 반복 고장인가 → 고장이 있었나 → 위험 요인이 있나&#x27; 순서의 규칙으로 등급을 나눈다.&quot;,
+    &quot;같은 등급 안에서만 고장 횟수, 고장 일수, 피해 추정 순으로 줄을 세운다.&quot;,
+    &quot;보수 시간은 원천의 일괄 복구 기록 때문에 쓰지 않는다.&quot;,
+]
 
 # ───────────────────────── 한계
 LIMITS = [
@@ -16984,7 +17066,7 @@ def as_dict() -&gt; dict:
     return {
         &quot;layers&quot;: [{&quot;name&quot;: n, &quot;desc&quot;: d, &quot;tables&quot;: t} for n, d, t in LAYERS],
         &quot;table_role&quot;: TABLE_ROLE, &quot;view_role&quot;: VIEW_ROLE, &quot;big_views&quot;: BIG_VIEWS,
-        &quot;one_line&quot;: ONE_LINE, &quot;message&quot;: MESSAGE, &quot;public_vs_not&quot;: PUBLIC_VS_NOT, &quot;why_db&quot;: WHY_DB,
+        &quot;one_line&quot;: ONE_LINE, &quot;message&quot;: MESSAGE, &quot;public_vs_not&quot;: PUBLIC_VS_NOT,
         &quot;questions&quot;: QUESTIONS, &quot;flow&quot;: FLOW, &quot;timeline&quot;: TIMELINE, &quot;why_unit&quot;: WHY_UNIT,
         &quot;sources&quot;: SOURCES, &quot;keys&quot;: KEYS, &quot;link_history&quot;: LINK_HISTORY,
         &quot;why_one_side_fk&quot;: WHY_ONE_SIDE_FK, &quot;why_no_fk_es&quot;: WHY_NO_FK_ES, &quot;unlinked_reason&quot;: UNLINKED_REASON,

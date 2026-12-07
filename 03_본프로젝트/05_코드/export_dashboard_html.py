@@ -12,8 +12,11 @@ dashboard_story.py에 있고, 이 스크립트는 db.py 질의 결과와 서술�
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import math
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -26,7 +29,20 @@ from palette import LINE_COLORS, ROUTE_COLORS, SERIES, badge_ink
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "dashboard_template.html"
 OUT = HERE.parents[1] / "대시보드.html"
+FIG_DIR = HERE.parent / "04_결과" / "그림"
+# 군집 대상(cluster_runs의 key)별로 visualize.py가 그린 그림. (파일, 설명)
+CLUSTER_FIGS = {
+    "all": [("q3_cluster_scatter.png", "전체 기기 군집(주성분 2축)"), ("q3_cluster_profile.png", "위험군별 입력 지표 평균")],
+    "ev": [("q3_cluster_scatter_ev_es.png", "엘리베이터·에스컬레이터를 따로 군집한 결과")],
+    "es": [("q3_cluster_scatter_ev_es.png", "엘리베이터·에스컬레이터를 따로 군집한 결과")],
+    "broken": [("q3_cluster_scatter_broken.png", "고장 1회 이상 기기만 군집"),
+               ("q3_cluster_scatter_ev_es_broken.png", "고장 1회 이상, 엘리베이터·에스컬레이터 따로")],
+}
 PLACEHOLDER = "/*__DATA__*/null"
+FONT_PLACEHOLDER = "/*__FONT__*/"
+# 본문 글꼴 Noto Sans KR(가변, SIL OFL 1.1). 화면에 쓰인 글자만 잘라 HTML 안에 넣는다. 없으면 시스템 글꼴로 대신한다.
+FONT_CANDIDATES = [Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "NotoSansKR-VF.ttf",
+                   Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/Windows/Fonts/NotoSansKR-VF.ttf"]
 
 
 def _cell(v):
@@ -162,6 +178,27 @@ def flag_summary() -> dict:
     return d
 
 
+def cluster_figs() -> dict:
+    """visualize.py의 군집 그림을 줄여(가로 1600px, WebP) data URI로. 같은 파일은 한 번만 넣고 이름으로 가리킨다."""
+    from PIL import Image
+
+    images, figs = {}, {}
+    for key, items in CLUSTER_FIGS.items():
+        for fn, caption in items:
+            path = FIG_DIR / fn
+            if not path.is_file():
+                print(f"알림: 그림 {fn}이 없어 넣지 않습니다.")
+                continue
+            if fn not in images:
+                im = Image.open(path).convert("RGB")
+                im.thumbnail((1600, 1600))
+                buf = io.BytesIO()
+                im.save(buf, "WEBP", quality=82)
+                images[fn] = "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+            figs.setdefault(key, []).append({"file": fn, "caption": caption})
+    return {"images": images, "by_run": figs}
+
+
 def cluster_runs() -> tuple[list, dict]:
     """대상(전체·엘리베이터·에스컬레이터·고장 1회 이상)별 가장 최근 군집 회차와 그 기기별 결과.
 
@@ -195,6 +232,25 @@ def cluster_runs() -> tuple[list, dict]:
     return meta, table(rows)
 
 
+def workbench_images() -> dict[str, str]:
+    """MySQL Workbench 시각화 PNG를 base64 data URI로 읽어 단일 HTML에 임베드한다."""
+    design_dir = HERE.parent / "02_설계"
+    files = {
+        "erd_tables": design_dir / "ERD_workbench_5layer.png",
+        "erd_views": design_dir / "ERD_workbench_views.png",
+        "explain_ridership": FIG_DIR / "wb_explain_ridership.png",
+        "explain_profile": FIG_DIR / "wb_explain_profile.png",
+        "explain_priority": FIG_DIR / "wb_explain_unit_priority.png",
+        "constraint_errors": FIG_DIR / "wb_constraint_errors.png",
+        "schema_inspector": FIG_DIR / "wb_schema_inspector.png",
+    }
+    return {
+        k: "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode("ascii")
+        for k, p in files.items()
+        if p.exists()
+    }
+
+
 def collect() -> dict:
     runs, cluster = cluster_runs()
     tables, views = db_objects()
@@ -208,7 +264,7 @@ def collect() -> dict:
         # DB 구현
         "db_tables": tables, "db_views": views, "constraints": constraints(),
         "fks": table(foreign_keys()), "keys": table(table_keys()),
-        "link": link_stats(), "flags": flag_summary(),
+        "link": link_stats(), "flags": flag_summary(), "wb_imgs": workbench_images(),
         # 서비스·질의 결과
         "stations": table(db.stations(), ["station_nm", "line_no", "complex_id", "complex_nm"]),
         "profile": table(db.query(
@@ -240,6 +296,7 @@ def collect() -> dict:
         "maint_by_age": table(db.maint_by_age()),
         "cluster": cluster,
         "cluster_runs": runs,
+        "cluster_figs": cluster_figs(),
         "hourly_total": table(db.hourly_total()),
         "collect_gap": table(db.collect_gap()),
         "load_log": table(db.load_log(30)),
@@ -249,13 +306,40 @@ def collect() -> dict:
     }
 
 
+def font_face(text: str) -> str:
+    """text에 쓰인 글자(+ 출력 가능한 ASCII)만 남긴 Noto Sans KR을 @font-face 한 줄로. 글꼴 파일이 없으면 빈 문자열."""
+    src = next((p for p in FONT_CANDIDATES if p.is_file()), None)
+    if src is None:
+        print("알림: NotoSansKR-VF.ttf가 없어 글꼴을 넣지 않습니다(시스템 글꼴로 표시).")
+        return ""
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+
+    chars = {ord(c) for c in text if ord(c) >= 0x20} | set(range(0x20, 0x7F))
+    opt = subset.Options()
+    opt.flavor = "woff"  # woff2는 brotli가 필요해 zlib 압축 woff를 쓴다
+    font = TTFont(src)
+    sub = subset.Subsetter(opt)
+    sub.populate(unicodes=chars)
+    sub.subset(font)
+    buf = io.BytesIO()
+    font.save(buf)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return ("/* Noto Sans KR (c) Google, SIL Open Font License 1.1, 이 화면에 쓰인 글자만 남긴 부분집합 */"
+            f'@font-face{{font-family:"NotoKR";src:url(data:font/woff;base64,{b64}) format("woff");'
+            "font-weight:100 900;font-display:swap}")
+
+
 def main() -> None:
     data = json.dumps(collect(), ensure_ascii=False, separators=(",", ":"))
     data = data.replace("</", "<\\/")  # 문자열 안의 '</script>'가 스크립트 태그를 닫지 않게
     tpl = TEMPLATE.read_text(encoding="utf-8")
     if tpl.count(PLACEHOLDER) != 1:
         raise SystemExit(f"템플릿에 자리표시자 {PLACEHOLDER!r}가 정확히 한 번 있어야 합니다.")
-    OUT.write_text(tpl.replace(PLACEHOLDER, data), encoding="utf-8")
+    if tpl.count(FONT_PLACEHOLDER) != 1:
+        raise SystemExit(f"템플릿에 글꼴 자리표시자 {FONT_PLACEHOLDER!r}가 정확히 한 번 있어야 합니다.")
+    html = tpl.replace(PLACEHOLDER, data)
+    OUT.write_text(html.replace(FONT_PLACEHOLDER, font_face(html)), encoding="utf-8")
     print(f"저장: {OUT} ({OUT.stat().st_size / 1024:,.0f} KB)")
 
 

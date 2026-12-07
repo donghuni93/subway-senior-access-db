@@ -8,14 +8,16 @@
 <!--
   이 파일은 export_dashboard_html.py가 만든다. 직접 고치지 말고 05_코드/dashboard_template.html을 고친 뒤 다시 내보낸다.
   12/7 최종판부터 app.py(Streamlit)와 화면 구성이 다르다(01_문서/1207_대시보드_최종판_개편_결정.md).
-  고정 서술은 dashboard_story.py, 숫자는 내보낼 때 DB에서 센 값이다. 외부 라이브러리·웹폰트·인터넷 없이 열린다.
+  고정 서술은 dashboard_story.py, 숫자는 내보낼 때 DB에서 센 값이다. 외부 라이브러리·인터넷 없이 열린다.
+  글꼴은 Noto Sans KR(OFL)에서 이 화면에 쓰인 글자만 잘라 export 때 아래 자리표시자에 넣는다.
 -->
 <style>
+/*__FONT__*/
 /* VOICE  업무용 제출 화면. 경제지 그래픽 데스크처럼 촘촘하고 정돈된 표·차트, 장식 없음
    IDEA   지하철 노선도와 역명판. DB 처리 흐름이 노선, 테이블·뷰가 역, 조인 키가 환승역이다
    PICTURE 화면마다 큰 그림 하나: 데이터 연결 노선도, 스키마 지도, 뷰 파이프라인(기기 한 대가 지나가는 노선), 역 선택 결과
    COLOUR 흰 바탕·검정 글자. 데이터는 노인 파랑·강조 주황(theme.py 토큰), 노선 색은 메뉴·호선 배지에만
-   TYPE   Pretendard → 맑은 고딕. 굵은 역명판 제목, 본문 16px
+   TYPE   Noto Sans KR(파일 안에 넣음) → 맑은 고딕. 굵은 역명판 제목, 본문 16px. 소제목과 핵심 문구는 형광펜
    LAYOUT 맨 위 두 노선 메뉴, 그 아래 역명판(이전 역·현재 역·다음 역), 핵심 수치 줄, 주 그림. 720px까지 2열, 600px 이하 1열 */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#0e1117);--ink:light-dark(#0b0b0b,#f0efec);--mut:light-dark(#52514e,#c3c2b7);
@@ -24,21 +26,27 @@
 --s0:light-dark(#2a78d6,#3987e5);--s1:light-dark(#eb6834,#d95926);--focus:#2a78d6;
 --err-bg:light-dark(#fdecea,#3b1715);--err-fg:light-dark(#8a1c12,#ffb4ab);--warn-bg:light-dark(#fff6dc,#3a2d06);--warn-fg:light-dark(#6b4a00,#ffd98a);
 --ok-bg:light-dark(#e6f5ec,#0f2e1c);--ok-fg:light-dark(#14532d,#9fe0b6);--info-bg:light-dark(#e8f1fc,#10243d);--info-fg:light-dark(#123e73,#a9cdf5);
---db:#00a84d;--sv:#996cac;--route:var(--db)}
+--db:#00a84d;--sv:#996cac;--route:var(--db);
+--mark:light-dark(#ffe17a,rgba(255,200,0,.30))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.6 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;overflow-x:clip}
+body{background:var(--bg);color:var(--ink);word-break:keep-all;overflow-wrap:break-word;font:16px/1.6 "NotoKR","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:1240px;margin:0 auto;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
 @media(max-width:600px){.wrap{padding-left:16px;padding-right:16px}}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 a{color:var(--senior)}
-h2{font-size:22px;line-height:1.3;margin:40px 0 6px;letter-spacing:-.01em}
+h2{font-size:22px;line-height:1.35;margin:40px 0 8px;letter-spacing:-.01em;font-weight:800}
+/* 형광펜: 글자 아래쪽 40%만 칠한다. 줄이 바뀌어도 줄마다 칠한다 */
+.mk,.lead b{background:linear-gradient(transparent 56%,var(--mark) 56%,var(--mark) 94%,transparent 94%);-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 .12em}
 h3{font-size:18px;margin:24px 0 6px}
-p{margin:6px 0 10px;max-width:72ch}
-.cap{color:var(--mut);font-size:14px;margin:6px 0 12px;max-width:90ch}
+h2[id]{scroll-margin-top:180px}
+p{margin:6px 0 10px;max-width:60em}
+.cap{color:var(--mut);font-size:14px;line-height:1.6;margin:6px 0 12px;max-width:68em}
 .src{color:var(--mut);font-size:13px;margin:10px 0 0}
 .src b{font-weight:600}
+figure.fig{margin:12px 0 20px}figure.fig img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fcfcfb}figure.fig figcaption{color:var(--mut);font-size:13px;margin-top:4px}
+ul.cap{padding-left:1.2em}ul.cap li{margin:2px 0}
 code,.mono{font-family:Consolas,"D2Coding",ui-monospace,monospace;font-size:.92em}
 
 /* ── 상단: 프로젝트 이름 + 노선도 메뉴 */
@@ -71,7 +79,7 @@ header.top{border-bottom:1px solid var(--line);background:var(--bg);position:sti
 .sign button:hover{background:color-mix(in srgb,var(--route) 12%,var(--card))}
 .sign .prev{justify-content:flex-start}.sign .next{justify-content:flex-end;text-align:right}
 .sign button[disabled]{cursor:default;color:var(--mut);background:var(--card)}
-.lead{font-size:18px;line-height:1.55;margin:14px 0 4px;max-width:80ch}
+.lead{font-size:18px;line-height:1.6;margin:14px 0 4px;max-width:58em}
 .lead b{font-weight:700}
 @media(max-width:600px){.sign{grid-template-columns:1fr 1fr}.sign .cur{grid-column:1/3;grid-row:1}.sign .cur{min-width:0}}
 
@@ -103,12 +111,14 @@ svg text{fill:var(--ink);font-size:13px}svg .mut{fill:var(--mut)}svg .ax{stroke:
 svg .halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 .tbl{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:8px 0}
 table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;vertical-align:top}
-td.wrap{white-space:normal;min-width:16em}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;line-height:1.45}
+th{white-space:nowrap}
+td.wrap{min-width:14em}
+td code{white-space:nowrap}
 th{position:sticky;top:0;background:var(--card);font-weight:600;z-index:1}
 th.sortable{cursor:pointer;user-select:none}
 th[aria-sort=ascending]::after{content:" ▲"}th[aria-sort=descending]::after{content:" ▼"}
-td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 tbody tr:hover td{background:color-mix(in srgb,var(--senior) 6%,transparent)}
 .btn{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer;min-height:36px}
 .btn:hover{background:var(--card)}
@@ -132,8 +142,8 @@ input[type=range]{width:100%;accent-color:var(--senior)}
 .tag.warn{background:var(--warn-bg);color:var(--warn-fg);border-color:transparent}
 .tag.err{background:var(--err-bg);color:var(--err-fg);border-color:transparent}
 .tag.ok{background:var(--ok-bg);color:var(--ok-fg);border-color:transparent}
-.hbar{display:grid;grid-template-columns:minmax(8em,13em) minmax(0,1fr) 5.5em;align-items:center;gap:4px 10px;font-size:14px}
-.hbar .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hbar{display:grid;grid-template-columns:minmax(8em,16em) minmax(0,1fr) 5.5em;align-items:center;gap:6px 10px;font-size:14px}
+.hbar .t{line-height:1.3}
 .hbar .b{height:16px;background:var(--line);border-radius:0 4px 4px 0;position:relative}
 .hbar .b>i{position:absolute;left:0;top:0;bottom:0;border-radius:0 4px 4px 0;background:var(--c,var(--senior))}
 .hbar .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -182,6 +192,21 @@ input[type=range]{width:100%;accent-color:var(--senior)}
 .trip{position:relative;padding-top:12px}.trip h3{font-size:16px;margin:0 0 0 34px}.trip>.cap{margin:0 0 8px 34px}
 .trip .tripn{position:absolute;left:14px;top:12px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
 .trip p{font-size:15px}.trip .tbl{margin:4px 0}
+/* Workbench 표준 시각화 카드 & 클릭 확대(라이트박스) */
+.wb-fig{margin:12px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.wb-fig .wb-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:14px}
+.wb-fig .wb-bar b{font-weight:700}.wb-fig .wb-bar span{font-size:12px;color:var(--mut)}
+.wb-fig .wb-imgwrap{background:#fff;padding:12px;text-align:center;overflow-x:auto}
+.wb-fig img{display:block;margin:0 auto;max-width:100%;height:auto;cursor:zoom-in}
+.wb-fig.compact img{max-height:280px;width:auto}
+.wb-fig figcaption{padding:8px 12px;font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
+dialog#lb{max-width:96vw;max-height:94vh;width:auto;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);box-shadow:0 16px 48px rgba(0,0,0,.35)}
+dialog#lb::backdrop{background:rgba(0,0,0,.62)}
+dialog#lb .lb-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+dialog#lb .lb-head b{font-size:15px}
+dialog#lb .lb-body{padding:12px;background:#fff;overflow:auto;max-height:calc(94vh - 54px)}
+dialog#lb .lb-body img{display:block;max-width:100%;height:auto;margin:0 auto;cursor:zoom-in}
+dialog#lb .lb-body.full img{max-width:none;cursor:zoom-out}
 footer{border-top:1px solid var(--line);margin-top:56px;padding:16px 0 40px;color:var(--mut);font-size:13px}
 @media(max-width:600px){table{font-size:13px}th,td{padding:5px 6px}.hbar{grid-template-columns:minmax(6em,9em) minmax(0,1fr) 4.5em}}
 @media print{header.top{position:static}.sign button{display:none}.sign{grid-template-columns:1fr}}
@@ -198,6 +223,10 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding:16px 0 40px;colo
   <div id="page"></div>
 </main>
 <footer><div class="wrap" id="foot"></div></footer>
+<dialog id="lb" aria-label="이미지 확대 보기">
+  <div class="lb-head"><b id="lb-title"></b><div style="display:flex;gap:8px"><button type="button" class="btn" id="lb-zoom">원본 크기</button><button type="button" class="btn" id="lb-close">닫기</button></div></div>
+  <div class="lb-body" id="lb-body"><img id="lb-img" alt=""></div>
+</dialog>
 <script>
 "use strict";
 {
@@ -239,6 +268,7 @@ function h(tag, attrs = {}, ...kids) {
 const cap = text => h("p", {class: "cap"}, text);
 const src = files => h("p", {class: "src"}, h("b", {}, "출처 문서 "), files);
 const alertBox = (kind, html) => h("div", {class: `alert ${kind}`, role: kind === "error" ? "alert" : null, html});
+function capList(items) { return h("ul", {class: "cap"}, items.filter(Boolean).map(t => h("li", {}, t))); }
 function why(title, body) { return h("div", {class: "why"}, h("h4", {}, title), ...(Array.isArray(body) ? [h("ul", {}, body.map(b => h("li", {}, b)))] : [h("p", {}, body)])); }
 function figs(items) {  // [이름, 값, 단위, 도움말, 강조]
   return h("div", {class: "figs"}, items.map(([l, v, unit, help, hl]) => h("div", {class: "fig1" + (hl ? " hl" : "")},
@@ -332,12 +362,16 @@ function drawSign(cur) {
     h("div", {class: "cur"}, h("small", {}, label), h("h1", {}, NAMES[cur])),
     h("button", {class: "next", type: "button", disabled: !next, onclick: () => next && go(next), "aria-label": next ? `다음 화면: ${NAMES[next]}` : null}, next ? [NAMES[next], " →"] : "")));
 }
+// 화면을 그린 뒤 소제목(h2)의 글자를 형광펜 띠로 감싼다
+function markHeadings(root) {
+  root.querySelectorAll("h2").forEach(e => { if (e.querySelector(".mk")) return; const m = h("span", {class: "mk"}); m.append(...e.childNodes); e.append(m); });
+}
 function go(id, push = true) {
   if (!PAGES[id]) id = "overview";
   drawMap(id); drawSign(id);
   const page = document.getElementById("page");
   page.replaceChildren();
-  try { PAGES[id].render(page); }
+  try { PAGES[id].render(page); markHeadings(page); }
   catch (err) { console.error(err); page.append(alertBox("error", `이 화면을 그리다 오류가 났습니다: ${esc(err.message)}`)); }
   if (push && location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   window.scrollTo(0, 0);
@@ -360,42 +394,36 @@ const sumBy = (arr, f) => arr.reduce((a, r) => a + (Number(f(r)) || 0), 0);
 // ═════════════════════════ 개요(환승역)
 PAGES.overview = {render(root) {
   const L = D.link, F = D.flags, p = D.period;
-  const g1 = UP.filter(r => r.grade === 1);
-  const esTop = UP.filter(r => r.kind === "ES")[0];
+  const g1 = UP.filter(r => r.grade === 1), esTop = UP.filter(r => r.kind === "ES")[0];
+  const imp = Object.fromEntries(F.impact_used.map(r => [r.kind, r.n_timing]));
   root.append(
     h("p", {class: "lead"}, S.one_line),
     figs([
       ["승강기", num(L.n_elev), "대", `엘리베이터 ${num(L.n_ev)} · 에스컬레이터 ${num(L.n_es)}`],
-      ["공단 제원과 연결", num(L.n_linked), "대", `전체의 ${pct(L.n_linked, L.n_elev)}. kesa_no 외래키`, true],
-      ["매시 상태 스냅샷", num(p.n_snapshots), "회", `${fmtTs(p.first_at, "md")} ~ ${fmtTs(p.last_at, "md")}`],
-      ["직접 만든 고장 이력", num(F.n_all), "건", `횟수에 쓰는 것 ${num(F.use_for_count)}건(${num(F.n_unit_counted)}대)`],
+      ["공단 제원과 연결", num(L.n_linked), "대", `전체의 ${pct(L.n_linked, L.n_elev)}`, true],
+      ["직접 만든 고장 이력", num(F.n_all), "건", `매시 스냅샷 ${num(p.n_snapshots)}회에서`],
       ["1등급 기기", num(g1.length), "대", g1.length ? `${[...new Set(g1.map(r => r.complex_nm))].join(", ")} 엘리베이터` : null, true],
     ]),
-    h("div", {class: "why"}, h("h4", {}, "겉보기엔 공공데이터를 이어 붙인 것 같지만"),
-      h("p", {}, `서울교통공사 가동현황의 승강기 ${num(L.n_elev)}대를 한국승강기안전공단(이하 공단) 제원 ${num(L.n_spec)}대와 공단 고유번호 kesa_no로 1:1 연결하고(${num(L.n_linked)}대, elevator.kesa_no 외래키 + UNIQUE), 공단 원본에서 반복되던 업체·제조사는 3NF로 떼어 냈다. 역·역사·승하차·고령인구도 키로 맞춰 외래키와 뷰의 조인으로 묶었다. 그래서 '고장 1건 → 그 기기의 제원·업체 → 그 시각 그 역의 이용객'을 조인으로 따라갈 수 있다. 자세한 연결은 DB 구현 노선의 '데이터 연결'에 있다.`)),
-    h("h2", {}, "공개된 자료만으로는 고장의 무게를 알 수 없다"),
-    h("div", {class: "grid2"},
-      h("div", {}, h("div", {class: "tbl"}, h("table", {class: "compare"}, h("thead", {}, h("tr", {}, h("th", {}, "공개된 것"), h("th", {}, "공개되지 않은 것(이 DB가 만든 것)"))),
-        h("tbody", {}, S.public_vs_not.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, b))))))),
-      h("div", {}, why("그래서 DB를 만들었다", S.why_db), why("왜 승강기 1대 단위인가", S.why_unit))),
-    h("h2", {}, `질문 세 개를 한 사슬로: ${S.message}`),
-    h("div", {class: "qchain"}, S.questions.map(([q, title, what, view], i) => h("div", {},
-      h("span", {class: "q"}, q), h("h3", {}, title), h("p", {}, what), h("p", {}, "뷰 ", h("code", {}, view)),
+    h("h2", {}, "공개된 자료를 키로 이어 새 정보를 만들었다"),
+    h("div", {class: "tbl"}, h("table", {class: "compare"}, h("thead", {}, h("tr", {}, h("th", {}, "공개된 것"), h("th", {}, "이 DB가 만든 것"))),
+      h("tbody", {}, S.public_vs_not.map(([a, b]) => h("tr", {}, h("td", {}, a), h("td", {}, b)))))),
+    cap(`핵심 연결: 서울교통공사 승강기 ↔ 한국승강기안전공단 제원을 kesa_no로 ${num(L.n_linked)}대 1:1 연결(외래키 + UNIQUE), 업체·제조사는 3NF로 분리. 자세한 내용은 DB 구현 노선의 '데이터 연결'.`),
+    h("h2", {}, `세 질문, 한 사슬: ${S.message}`),
+    h("div", {class: "qchain"}, S.questions.map(([q, title, , view], i) => h("div", {},
+      h("span", {class: "q"}, q), h("h3", {}, title),
       h("div", {class: "ans"}, [
-        `고장 ${num(F.n_all)}건 중 ${num(F.use_for_count)}건을 ${num(F.n_unit_counted)}대의 횟수로 셌다`,
-        `피해 추정에 쓴 고장 ${D.flags.impact_used.map(r => `${r.kind} ${num(r.n_timing)}건`).join(", ")}`,
-        `EV 1등급 ${g1.length}대${esTop ? `, ES 1위 ${esTop.elevator_nm.split("-").pop()}(${esTop.n_outage}회)` : ""}`][i])))),
+        `고장 ${num(F.use_for_count)}건을 ${num(F.n_unit_counted)}대에 셌다`,
+        `고장 시각의 이동 추정: EV ${num(imp.EV)}건 · ES ${num(imp.ES)}건`,
+        `EV 1등급 ${g1.length}대${esTop ? ` · ES 1위 ${esTop.elevator_nm.split("-").pop()}` : ""}`][i]),
+      h("p", {}, h("code", {}, view))))),
     h("h2", {}, "데이터가 지나가는 길"),
-    strip(S.flow.map(([t, s_, code], i) => ({t: `${i + 1}. ${t}`, s: s_, code, big: i === 3}))),
-    cap(`원본 폴더는 고치지 않고 가공은 항상 원본을 다시 읽어서 한다. 그래서 언제든 같은 DB를 다시 만들 수 있다. 결과: 테이블 ${D.db_tables.length}개, 뷰 ${D.db_views.length}개.`),
-    h("h2", {}, "두 노선으로 둘러보기"),
+    strip(S.flow.map(([t], i) => ({t: `${i + 1}. ${t}`, s: [`매시 ${num(p.n_snapshots)}회`, "고장 표시 R1~R6", `테이블 ${D.db_tables.length}개`, `뷰 ${D.db_views.length}개`, "서비스 2 · DB 구현 6"][i], big: i === 3}))),
     h("div", {class: "routes2"},
-      h("button", {type: "button", style: "--c:var(--sv)", onclick: () => go("rider")}, h("b", {}, "서비스 노선 →"),
-        h("span", {}, "이 DB로 할 수 있는 일: 교통약자에게 역의 승강기 상태를, 역 관리자에게 기기별 정비 우선순위와 고장 이력을 보여 준다")),
-      h("button", {type: "button", style: "--c:var(--db)", onclick: () => go("link")}, h("b", {}, "DB 구현 노선 →"),
-        h("span", {}, `흩어진 공공데이터 ${S.sources.length}종을 키로 잇고(데이터 연결), 정규화해 저장하고(스키마), 고장 기록을 정제해(R1~R6) 뷰로 질문에 답한 과정과 결과`))),
-    h("h2", {}, "지금 모양이 되기까지"),
-    strip(S.timeline.map(([d, t, s_]) => ({t: `${d} ${t}`, s: s_})), "var(--ink)"),
+      h("button", {type: "button", style: "--c:var(--sv)", onclick: () => go("rider")}, h("b", {}, "서비스 노선 →"), h("span", {}, "교통약자 · 역 관리자 화면")),
+      h("button", {type: "button", style: "--c:var(--db)", onclick: () => go("link")}, h("b", {}, "DB 구현 노선 →"), h("span", {}, "데이터 연결 → 스키마 → 정제 → 뷰 → 질의 결과"))),
+    h("details", {}, h("summary", {}, "결정 과정 펼치기: 왜 승강기 1대 단위인가, 지금 모양이 되기까지"),
+      why("왜 승강기 1대 단위인가", S.why_unit),
+      strip(S.timeline.map(([d, t, s_]) => ({t: `${d} ${t}`, s: s_})), "var(--ink)")),
     src(S.src.overview));
 }};
 
@@ -546,6 +574,10 @@ PAGES.rider = {render(root) {
     if (cl.length) k.push(alertBox("warn", `<h4>폐쇄된 출입구 ${cl.length}곳</h4><ul>` + cl.map(r =>
       `<li><b>${esc(r.place)}</b> 폐쇄${r.end_date ? "~" + fmtTs(r.end_date, "md") : ""} → 대체 경로: <b>${esc(r.detour || "안내 없음(역 직원에게 문의)")}</b></li>`).join("") + "</ul>"));
     if (ev.length && !down.length && !cl.length) k.push(alertBox("ok", "멈춘 승강기와 폐쇄된 출입구가 없습니다."));
+    if (ev.length) {
+      k.push(h("h3", {}, "승강기 목록"), table([["상태", r => r.status_now, false, v => statusCell(v)], ["종류", r => KIND[r.kind]], ["호선", r => r.line_no, false, v => lineBadge(v)],
+        ["위치", r => r.location], ["구간", r => r.section], ["정비 등급", r => UP_BY[r.elevator_no]?.grade, false, v => v == null ? "-" : `${v}등급`], ["이름", r => shortNm(r.elevator_nm)]], ev, 360));
+    }
     k.push(h("h3", {}, `시간대별 평소 이동(${day}, 2025년 하루 평균)`));
     const dp = prof.filter(p => p.day_type === day).sort((a, b) => a.hour_slot - b.hour_slot);
     if (!dp.length) k.push(alertBox("info", "이 역사의 2025년 승하차 기록이 없어 시간대별 혼잡 정도를 보여 드릴 수 없습니다."));
@@ -557,10 +589,6 @@ PAGES.rider = {render(root) {
         tipFn: (i, sr) => `${cats[i]} · ${sr.name}: 평균 ${num(sr.values[i])}회 · 노인 비중 ${num(dp[i].senior_pct, 1)}%`})));
       const quiet = dp.filter(p => p.hour_slot >= 9 && p.hour_slot <= 18).sort((a, b) => a.avg_all - b.avg_all).slice(0, 3);
       k.push(cap(`막대 값은 ${MOVES}.` + (quiet.length ? ` 낮 시간대 중 덜 붐비는 때: ${quiet.map(p => SLOTS_LABEL(p.hour_slot)).join(", ")}.` : "")));
-    }
-    if (ev.length) {
-      k.push(h("h3", {}, "승강기 목록"), table([["상태", r => r.status_now, false, v => statusCell(v)], ["종류", r => KIND[r.kind]], ["호선", r => r.line_no, false, v => lineBadge(v)],
-        ["위치", r => r.location], ["구간", r => r.section], ["정비 등급", r => UP_BY[r.elevator_no]?.grade, false, v => v == null ? "-" : `${v}등급`], ["이름", r => shortNm(r.elevator_nm)]], ev, 360));
     }
     out.replaceChildren(...k);
   }
@@ -594,7 +622,9 @@ PAGES.manager = {render(root) {
       ["멈춘 시각", r => r.down_since, false, v => fmtTs(v)], ["시작 시각", r => startLabel(r.down_start_known)], ["멈춘 지(시간)", r => r.down_hours, true],
       ["피해 추정(이동 횟수)", r => r.u.impact_sum, true, v => num(v)], [`${ST.mgrDay} ${SLOTS_LABEL(ST.mgrSlot)} 역사 노인 이동(회)`, r => r.senior == null ? null : Math.round(r.senior), true, v => num(v)]];
     nowOut.replaceChildren(table(cols, dn, 340),
-      cap("누적 피해 추정은 v_unit_impact가 계산한 값(엘리베이터는 2026 고령 이용 추정, 에스컬레이터는 2026 전체 이용 추정)의 수집 기간 합이다. 오른쪽 열은 고른 요일·시간대의 2025년 역사 평균 노인 이동(승차+하차)으로, 이 기기를 실제로 이용한 인원이 아니라 지금 멈춘 기기의 영향을 비교하기 위한 참고값이다. 시작 시각이 '모름'이면 멈춘 시간은 하한값이다."),
+      capList(["피해 추정: v_unit_impact 값의 수집 기간 합(엘리베이터는 2026 고령 이용, 에스컬레이터는 2026 전체 이용 추정).",
+        "오른쪽 열: 고른 요일·시간대의 2025년 역사 평균 노인 이동(승차+하차). 실제 이용 인원이 아니라 비교용 참고값이다.",
+        "시작 시각이 '모름'이면 멈춘 시간은 하한값이다."]),
       csvButton(cols, dn, "지금_멈춘_승강기"));
   }
   drawNow();
@@ -607,7 +637,7 @@ PAGES.manager = {render(root) {
     return h("div", {}, h("h3", {}, `${KIND[kd]} 상위 ${top.length}대`), table([["순서", r => top.indexOf(r) + 1, true, v => v], ["등급", r => r.grade, false, (v, r) => gradeTxt(r)], ["역사", r => r.complex_nm],
       ["승강기", r => shortNm(r.elevator_nm)], ["고장", r => r.n_outage, true, v => num(v)], ["고장 일수", r => r.n_outage_days, true, v => num(v)],
       [`피해(${who})`, r => r.impact_sum, true, v => num(v)]], top, 440, {sortable: false}));
-  })), cap("등급 규칙(가중치 점수 없음): " + S.grade_rules.map(([g, t]) => `${g} = ${t}`).join(" → ") + ". 같은 등급 안에서는 고장 횟수, 고장 일수, 피해 추정 순이다."));;
+  })), h("details", {}, h("summary", {}, "등급 규칙 보기(가중치 점수 없음, 같은 등급 안에서는 고장 횟수 → 고장 일수 → 피해 추정 순)"), capList(S.grade_rules.map(([g, t]) => `${g}등급: ${t}`))));;
   // 전체 목록
   const grades = [...new Set(UP.map(r => r.grade))].sort((a, b) => a - b), gname = Object.fromEntries(UP.map(r => [r.grade, gradeTxt(r)]));
   if (ST.upGrades == null) ST.upGrades = new Set(grades);
@@ -652,7 +682,7 @@ PAGES.manager = {render(root) {
       ["횟수", r => r.use_for_count, false, v => v ? tag("넣음", "on") : tag("뺌")], ["피해 계산", r => r.use_for_timing, false, v => v ? tag("씀", "on") : tag("안 씀")],
       ["보수 시간", r => r.dur_bound, false, v => tag(v, v === "정확" ? "ok" : "warn")], ["정제 표시", r => r.f_batch_end + r.f_long_term, false, (v, r) => flagTags(r)]];
     histOut.replaceChildren(btns, table(cols, hs, 420),
-      cap("고장 기록은 지우지 않고 표시만 붙인다(뷰 v_outage_flagged). 횟수에는 수집 전부터 멈춰 있던 건만 빼고, 피해 계산에는 시작 시각을 아는 건만 쓰며, 보수 시간은 '정확'만 값으로 믿는다. 자세한 규칙은 DB 구현 노선의 '고장 정제' 화면."),
+      capList(["고장 기록은 지우지 않고 표시만 붙인다(뷰 v_outage_flagged).", "횟수: 수집 전부터 멈춰 있던 건만 뺀다 · 피해: 시작 시각을 아는 건만 · 보수 시간: '정확'만 값으로 믿는다.", "자세한 규칙은 DB 구현 노선의 '고장 정제' 화면."]),
       csvButton(cols.slice(0, 9), hs, `고장_이력_${nm}`));
   }
   drawHist();
@@ -722,8 +752,9 @@ function funnel(rowsIn) {  // [이름, 연결 수, 전체, 설명, 색]
 PAGES.link = {render(root) {
   const L = D.link;
   root.append(
-    h("p", {class: "lead"}, "겉보기에는 서울 지하철(서울교통공사·서울시) 자료와 한국승강기안전공단 자료를 붙인 것 같지만, 실제로는 출처마다 다른 역·승강기 식별자를 ", h("b", {}, "다섯 개의 키"),
-      "로 맞췄다. station_no·complex_id·elevator_no·kesa_no는 외래키로 묶고, base_ym과 설치현황 일련번호는 외래키 없이 뷰의 조인으로 잇는다. 이 연결이 있어야 '고장 1건 → 그 기기의 제원 → 그 시각 그 역의 이용객'을 조인으로 따라갈 수 있다."),
+    h("p", {class: "lead"}, "서울 지하철 자료와 한국승강기안전공단 자료는 역·승강기를 부르는 번호가 서로 다르다. 이 번호를 ", h("b", {}, "다섯 개의 키"), "로 맞춰 이었다."),
+    capList(["외래키로 묶은 키: station_no · complex_id · elevator_no · kesa_no", "외래키 없이 뷰의 조인으로 잇는 키: base_ym · 설치현황 일련번호",
+      "그래서 '고장 1건 → 그 기기의 제원 → 그 시각 그 역의 이용객'을 조인으로 따라갈 수 있다."]),
     figs([
       ["승강기 ↔ 공단 제원", num(L.n_linked), "대", `전체 ${num(L.n_elev)}대의 ${pct(L.n_linked, L.n_elev)}`, true],
       ["승하차 ↔ 역", num(L.n_station_ridership), "역", `역 ${num(L.n_station)}개 모두. 처음엔 ${S.link_history[0][1]}만 이어졌다`],
@@ -731,7 +762,9 @@ PAGES.link = {render(root) {
       ["ES 설치현황 ↔ 공단 목록", num(L.n_es_reg_in_spec), "대", `설치현황 ${num(L.n_es_reg)}대 중 공단 목록에 있는 것. 우리 승강기와 이어진 것은 ${num(L.n_es_reg_linked)}대`],
     ]),
     h("h2", {}, "원천 데이터는 다섯 개의 키를 거쳐 테이블로 들어간다"),
-    cap(`가운데 키에 마우스를 올리면 그 키로 이어진 선만 보인다. 검은 칸 '매시'는 3주 동안 매시간 수집한 자료, '1회'는 한 번 받은 원본이다. 이름 옆 [공단]은 한국승강기안전공단, [행안부]는 행정안전부 자료이고 나머지는 서울 지하철(서울교통공사·서울시) 자료다. 번호는 요구사항 명세서의 데이터 번호다(D-2·3은 한 테이블에 들어가 한 줄로 묶었고, D-12 월별 시간대 승하차는 2025 시간대 패턴을 2026에 빌려 써도 되는지 검증하는 데만 쓰고 적재하지 않아 그림에 없다).`),
+    capList(["가운데 키에 마우스를 올리면 그 키로 이어진 선만 보인다.", "'매시'는 3주 동안 매시간 수집한 자료, '1회'는 한 번 받은 원본이다.",
+      "[공단] = 한국승강기안전공단, [행안부] = 행정안전부 자료. 나머지는 서울 지하철(서울교통공사·서울시) 자료다.",
+      "번호는 요구사항 명세서의 데이터 번호다. D-2·3은 한 테이블이라 한 줄로 묶었고, D-12(월별 시간대 승하차)는 시간대 패턴 검증에만 쓰고 적재하지 않았다."]),
     chart(linkMap()),
     h("h2", {}, "연결 결과: 무엇이 이어졌고 무엇이 남았나"),
     h("div", {class: "grid2"},
@@ -756,6 +789,33 @@ PAGES.link = {render(root) {
     src(S.src.link));
 }};
 
+// ═════════════════════════ Workbench 표준 시각화(클릭 확대)
+function openLightbox(srcUrl, title, startFull = false) {
+  const dlg = document.getElementById("lb"), img = document.getElementById("lb-img"), body = document.getElementById("lb-body"), zbtn = document.getElementById("lb-zoom");
+  document.getElementById("lb-title").textContent = title;
+  img.src = srcUrl; img.alt = title;
+  body.classList.toggle("full", !!startFull);
+  zbtn.textContent = startFull ? "화면 맞춤" : "원본 크기";
+  dlg.showModal();
+}
+(() => {
+  const dlg = document.getElementById("lb"), body = document.getElementById("lb-body"), zbtn = document.getElementById("lb-zoom");
+  const toggleZoom = () => { const f = body.classList.toggle("full"); zbtn.textContent = f ? "화면 맞춤" : "원본 크기"; };
+  zbtn.onclick = toggleZoom;
+  document.getElementById("lb-img").onclick = toggleZoom;
+  document.getElementById("lb-close").onclick = () => dlg.close();
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+})();
+function wbFig(key, title, caption, opts = {}) {
+  const srcUrl = D.wb_imgs && D.wb_imgs[key];
+  if (!srcUrl) return null;
+  const img = h("img", {src: srcUrl, alt: title, onclick: () => openLightbox(srcUrl, title, !!opts.startFull)});
+  return h("figure", {class: `wb-fig${opts.compact ? " compact" : ""}`},
+    h("div", {class: "wb-bar"}, h("b", {}, title), h("span", {}, "클릭하면 확대 · 원본 크기 전환")),
+    h("div", {class: "wb-imgwrap"}, img),
+    caption ? h("figcaption", {}, caption) : null);
+}
+
 // ═════════════════════════ DB 구현 2: 스키마·정규화
 PAGES.schema = {render(root) {
   const C = D.constraints, fks = D.fks, keys = groupBy(D.keys, "tbl"), byChild = groupBy(fks, "child");
@@ -779,7 +839,10 @@ PAGES.schema = {render(root) {
         (byChild[t] || []).map(f => h("div", {class: "fk"}, "→ ", h("code", {}, f.parent), ` (${f.cols.replaceAll(",", ", ")})`, f.on_delete === "CASCADE" ? tag("CASCADE", "warn") : null)));
     }))));
   root.append(layers,
-    cap("→ 표시는 외래키(자식 → 부모)다. CASCADE는 부모가 지워지면 자식도 지운다. 고장 이력은 승강기가 없어지면 의미가 없고, 군집 결과는 회차와 함께 지우기 때문이다. 나머지는 부모를 함부로 지울 수 없게 NO ACTION으로 두었다."),
+    capList(["→ 표시는 외래키(자식 → 부모)다.", "CASCADE: 부모가 지워지면 자식도 지운다. 고장 이력은 승강기가 없어지면 의미가 없고, 군집 결과는 회차와 함께 지우기 때문이다.",
+      "나머지는 부모를 함부로 지울 수 없게 NO ACTION으로 두었다."]),
+    wbFig("erd_tables", "MySQL Workbench 물리 EER 다이어그램 (5-Layer · 20개 테이블 · 17개 FK)",
+      "실제 운영 DB(subway_access_db)를 MySQL Workbench로 Reverse Engineer한 물리 스키마. 실선은 식별 관계(PK 포함 FK), 점선은 비식별 관계, elevator ↔ elevator_spec은 UNIQUE FK 기반 1:1 연결이다."),
     h("h2", {}, "정규화: 공단 원본 한 행을 세 테이블로 나눈 이유"));
   const ex = UP_BY[ST.unit] || UP.find(r => r.maint_nm);
   const N = S.normalize, L = D.link;
@@ -795,7 +858,15 @@ PAGES.schema = {render(root) {
       h("p", {}, h("code", {}, "maint_company"), ` (${num(L.n_maint)}행): maint_cd → maint_nm`),
       h("p", {}, h("code", {}, "manufacturer"), ` (${num(L.n_maker)}행): maker_cd → maker_nm`),
       cap(`제조사 이름은 ${num(L.n_maker_nm)}종인데 코드는 ${num(L.n_maker)}개다(${L.maker_multi.map(r => `${r.maker_nm} ${r.n_code}개`).join(", ")}). 그래서 이름이 아니라 코드를 키로 둔다.`))),
-    h("div", {class: "grid2"}, why("함수 종속과 판정", [...N.fd, N.why]), why("정규형 판정 요약", N.verdict)),
+    h("div", {class: "grid2"}, why("함수 종속과 판정", [...N.fd, ...N.why]), why("정규형 판정 요약", N.verdict)),
+    D.wb_imgs && (D.wb_imgs.explain_ridership || D.wb_imgs.explain_profile) ? h("div", {},
+      h("h2", {}, "성능용 집계 테이블 효과 — MySQL Visual Explain 대비"),
+      h("p", {class: "cap"}, "2025년 원천 테이블(ridership, 199만 행)에서 역 1곳의 시간대 평균을 매번 GROUP BY로 구하면 실행 비용 2,774.05(13,828행 스캔 + 임시 테이블)가 든다. 반면 성능용 집계 테이블(ridership_profile, 9,620행)은 복합 PK로 20행만 바로 읽어 비용이 2.25로 1,233배 줄어든다."),
+      h("div", {class: "grid2"},
+        wbFig("explain_ridership", "원천 ridership (199만 행): Query cost 2,774.05", "Index Range Scan(PRIMARY) 13.83K rows → tmp table → GROUP", {compact: true}),
+        wbFig("explain_profile", "성능용 집계 ridership_profile (9,620행): Query cost 2.25", "Non-Unique Key Lookup(PRIMARY) 20 rows (임시 테이블 없음)", {compact: true}))) : null,
+    wbFig("constraint_errors", "무결성 제약 실증 — MySQL Workbench 위반 차단 로그 (대표 5종)",
+      "실제 운영 DB에 잘못된 데이터를 넣었을 때 MySQL이 즉시 거부하는 증빙: 개체 무결성 PK NULL(1048), 1:1 UNIQUE 중복(1062), 부모 삭제 NO ACTION(1451), 참조 무결성 FK 위반(1452), 도메인 CHECK 위반(3819). 전체 T1~T33 테스트는 03_sql/05_constraint_tests.sql."),
     h("h2", {}, "뷰 목록"),
     table([["뷰", r => r.view, false, v => h("code", {}, v)], ["역할", r => r.role], ["행 수", r => r.rows, true, (v, r) => v == null ? (S.big_views[r.view] || "세지 않음") : num(v)]], D.db_views, 520, {wrapCols: [1]}),
     src(S.src.schema));
@@ -806,13 +877,14 @@ PAGES.clean = {render(root) {
   const F = D.flags, db_ = Object.fromEntries(F.dur_bound.map(r => [r.dur_bound, r.n]));
   const flagN = {f_batch_end: F.f_batch_end, f_long_term: F.f_long_term, f_single_obs: F.f_single_obs, "f_pre_existing · f_start_gap · f_end_gap": `${num(F.f_pre_existing)} · ${num(F.f_start_gap)} · ${num(F.f_end_gap)}`};
   root.append(
-    h("p", {class: "lead"}, "매시 스냅샷에서 고장 구간을 만들면 원천 시스템의 기록 습관이 그대로 들어온다. 원칙은 하나다: ", h("b", {}, S.flag_principle), ". 행은 지우지 않고, 뷰 ", h("code", {}, "v_outage_flagged"), "가 표시를 계산한다(유도 속성, 04장 p.19. 테이블에 저장하지 않음)."),
+    h("p", {class: "lead"}, "매시 스냅샷으로 만든 고장 구간에는 원천 시스템의 기록 습관이 섞여 있다. 원칙은 하나다: ", h("b", {}, S.flag_principle), "."),
+    capList([h("span", {}, "행은 지우지 않고 뷰 ", h("code", {}, "v_outage_flagged"), "가 표시를 계산한다(유도 속성, 04장 p.19. 테이블에 저장하지 않음).")]),
     figs([["고장 구간", num(F.n_all), "건", `지금도 진행 중 ${num(F.ongoing)}건`], ["횟수에 쓰는 건", num(F.use_for_count), "건", `use_for_count · ${pct(F.use_for_count, F.n_all)}`, true],
       ["시각 계산에 쓰는 건", num(F.use_for_timing), "건", `use_for_timing · ${pct(F.use_for_timing, F.n_all)}`], ["보수 시간이 '정확'한 건", num(db_["정확"]), "건", `${pct(db_["정확"], F.n_all)}뿐이라 순위에 쓰지 않음`, true]]),
     h("h2", {}, `보수 시간을 믿을 수 있는 고장은 절반(${pct(db_["정확"], F.n_all, 0)})뿐이다`),
     h("div", {class: "stack100", role: "img", "aria-label": "보수 시간 성격 4범주 비율"}, F.dur_bound.map((r, i) => h("div", {style: `flex:${r.n};background:${["#1c5cab", "#5f5e5a", "#a8431b", "#3b3a37"][i]}`, title: `${r.dur_bound} ${num(r.n)}건`},
       h("b", {}, r.dur_bound), r.n / F.n_all > 0.08 ? h("span", {}, `${num(r.n)}건 · ${pct(r.n, F.n_all, 0)}`) : null))),
-    cap(F.dur_bound.map(r => `${r.dur_bound} ${num(r.n)}건`).join(" · ") + ". 정확 = 시작·종료를 모두 관측. 하한 = 진행 중이거나 시작을 몰라 실제가 더 김. 상한 = 일괄 종료·공백 직후 종료라 실제가 더 짧음. 불확실 = 둘 다."),
+    capList(F.dur_bound.map(r => `${r.dur_bound} ${num(r.n)}건: ${{"정확": "시작·종료를 모두 관측", "하한": "진행 중이거나 시작을 몰라 실제가 더 김", "상한": "일괄 종료·공백 직후 종료라 실제가 더 짧음", "불확실": "하한과 상한이 겹침"}[r.dur_bound] ?? ""}`)),
     h("h2", {}, "규칙 여섯 개"),
     table([["규칙", r => r[0]], ["무엇", r => r[1]], ["처리", r => r[2]], ["표시 열", r => r[3], false, v => v ? h("code", {}, v) : "표시 없음"], ["표시된 건(DB)", r => r[3], true, v => v ? (typeof flagN[v] === "string" ? flagN[v] : num(flagN[v])) : "-"]],
       S.flag_rules, 600, {sortable: false, wrapCols: [1, 2]}),
@@ -824,7 +896,7 @@ PAGES.clean = {render(root) {
     h("div", {class: "grid2"},
       h("div", {}, hbars(bt.map(r => ({label: fmtTs(r.end_at), value: r.n, color: "var(--accent)", valueText: `${num(r.n)}건`})))),
       h("div", {}, why("그래서 보수 시간은 순위에서 뺐다", S.batch_evidence.map(([a, b]) => `${a}: ${b}`)),
-        cap(`DB 기준 ${bt.length}번 중 ${bt.filter(r => { const hh = parseTs(r.end_at).getHours(); return hh >= 18 && hh <= 22; }).length}번이 18~22시다. ` + "일괄 종료는 고장이 실제로 그 시각에 고쳐졌다기보다 원천 시스템이 저녁에 복구 처리를 몰아서 기록한 것이다. 고장 횟수·고장 일수·시작 시간대는 쓸 수 있지만, 보수 시간은 '상한'으로만 본다."))),
+        cap(`DB 기준 ${bt.length}번 중 ${bt.filter(r => { const hh = parseTs(r.end_at).getHours(); return hh >= 18 && hh <= 22; }).length}번이 18~22시다. ` + "원천 시스템이 저녁에 복구 처리를 몰아서 기록한 흔적이다. 횟수·일수·시작 시간대는 쓰고, 보수 시간은 '상한'으로만 본다."))),
     src(S.src.clean));
 }};
 
@@ -874,8 +946,14 @@ PAGES.pipe = {render(root) {
   if (!UP_BY[ST.unit]) ST.unit = UP[0].elevator_no;
   const cplx = [...new Map(UP.map(r => [r.complex_id, r.complex_nm]))].sort((a, b) => a[1].localeCompare(b[1], "ko"));
   const ctl = h("div"), out = h("div");
+  const wbPipe = D.wb_imgs && (D.wb_imgs.erd_views || D.wb_imgs.explain_priority) ? h("div", {},
+    h("h2", {}, "MySQL Workbench 표준 뷰 구조 · 실제 실행 계획 (Visual Explain)"),
+    wbFig("erd_views", "MySQL Workbench 21개 뷰 4-Group 카탈로그",
+      "뷰는 데이터를 저장하지 않는 가상 테이블(07장 p.105)로, 기기 단위 메인 파이프라인(Group A, 5개)·2026 추정 체인(Group B, 4개)·기초/현황(Group C, 6개)·군집/역사 보조(Group D, 6개)로 나뉜다."),
+    wbFig("explain_priority", "핵심 뷰 v_unit_priority 실제 실행 계획 (Visual Explain · EV 상위 10 조회)",
+      "Q3 최우선 뷰 한 번의 SELECT가 MySQL 내부에서 v_outage_flagged · v_unit_outage · v_unit_impact · v_ev_cut · 공단 제원 · 이용량 테이블의 PK/FK 조인으로 펼쳐지는 전체 실행 계획이다. 클릭 후 [원본 크기]로 가로 스크롤하며 세부 조인을 확인할 수 있다.", {startFull: false})) : null;
   root.append(h("p", {class: "lead"}, "저장은 정규화된 테이블에, 분석은 뷰로 펼쳐 본다. 고장 한 건이 어떤 뷰를 지나 정비 순위가 되는지, 승강기 한 대를 골라 노선을 따라가 본다. 역 아래 주황 숫자가 고른 기기의 값이다."),
-    ctl, out, src(S.src.pipe));
+    ctl, out, wbPipe, src(S.src.pipe));
   function drawCtl() {
     const u = UP_BY[ST.unit];
     ctl.replaceChildren(h("div", {class: "row"},
@@ -922,10 +1000,12 @@ PAGES.pipe = {render(root) {
 // ═════════════════════════ DB 구현 5: 질의 결과 Q1~Q3
 PAGES.query = {render(root) {
   const F = D.flags;
-  root.append(h("p", {class: "lead"}, "세 질문을 뷰 위의 SQL로 답한다. 제목의 번호는 03_queries.sql의 질의 번호와 같다. 등급과 순위는 가중치 점수가 아니라 규칙으로 정했고, 군집은 부록이다."));
+  const jump = (id, label) => h("button", {class: "btn", type: "button", onclick: () => document.getElementById(id)?.scrollIntoView({behavior: "smooth", block: "start"})}, label);
+  root.append(h("p", {class: "lead"}, "세 질문을 뷰 위의 SQL로 답한다. 제목 번호는 03_queries.sql의 질의 번호와 같다."),
+    h("div", {class: "btns", role: "group", "aria-label": "이 화면 안에서 이동"}, jump("q1", "Q1 무엇이 자주 멈추나"), jump("q2", "Q2 피해"), jump("q3", "Q3 어디부터 고치나"), jump("cluster", "부록: 군집 산점도")));
   // Q1
   const mb = D.maint_by_age.filter(r => r.n_unit >= 20);  // Q1-4와 같이 기기 20대 이상인 칸만
-  root.append(h("h2", {}, "Q1 무엇이 자주 멈추나"));
+  root.append(h("h2", {id: "q1"}, "Q1 무엇이 자주 멈추나"));
   const byRes = Object.entries(groupBy(UP.filter(r => r.last_result), "last_result")).map(([k, a]) => ({k, n: a.length, out: sumBy(a, r => r.n_outage) / a.length}))
     .sort((a, b) => b.n - a.n);
   const top20 = [...UP].sort((a, b) => b.n_outage - a.n_outage || b.n_outage_days - a.n_outage_days).slice(0, 20);
@@ -942,8 +1022,9 @@ PAGES.query = {render(root) {
       h("div", {}, h("h3", {}, "Q1-3 최근 검사 판정별 1대당 고장"), hbars(byRes.map(r => ({label: `${r.k} (${num(r.n)}대)`, value: r.out, color: "var(--senior)", valueText: `${num(r.out, 2)}건`}))),
         cap("공단 제원이 연결된 기기만. 검사 지적(조건부합격 등)이 있었다고 고장이 많다고 단정하지 않는다. 관측 3주 기준이다."))));
   // Q2
-  root.append(h("h2", {}, "Q2 멈추면 누가 얼마나 피해를 보나"),
-    cap(`피해 추정에 쓴 고장: ${F.impact_used.map(r => `${KIND[r.kind]} ${num(r.n_timing)}건(대체값 ${num(r.n_fallback)}건)`).join(", ")}. 엘리베이터는 고령 이용, 에스컬레이터는 전체 이용을 센다. 사람 수가 아니라 이동 횟수(회) 기준의 상대 비교용 추정치다. 시각을 아는 고장 ${num(F.use_for_timing)}건 중 ${num(F.use_for_timing - sumBy(F.impact_used, r => r.n_timing))}건은 그 역의 해당 시간대 이용 자료가 없어 빠진다.`),
+  root.append(h("h2", {id: "q2"}, "Q2 멈추면 누가 얼마나 피해를 보나"),
+    capList([`피해 추정에 쓴 고장: ${F.impact_used.map(r => `${KIND[r.kind]} ${num(r.n_timing)}건(대체값 ${num(r.n_fallback)}건)`).join(", ")}. 시각을 아는 ${num(F.use_for_timing)}건 중 ${num(F.use_for_timing - sumBy(F.impact_used, r => r.n_timing))}건은 그 역의 시간대 이용 자료가 없어 빠진다.`,
+      "엘리베이터는 고령 이용, 에스컬레이터는 전체 이용을 센다. 사람 수가 아니라 이동 횟수 기준의 상대 비교용 추정치다."]),
     h("div", {class: "grid2"}, [["EV", "var(--senior)", "고령 이용 추정"], ["ES", "var(--others)", "전체 이용 추정"]].map(([kd, c, who]) => {
       const top = [...UP].filter(r => r.kind === kd).sort((a, b) => b.impact_sum - a.impact_sum).slice(0, 12);
       return h("div", {}, h("h3", {}, `Q2-1 ${KIND[kd]} 피해 추정 상위 ${top.length}(${who})`),
@@ -952,7 +1033,7 @@ PAGES.query = {render(root) {
   // Q3
   const grades = [1, 2, 3, 4, 5], gk = (g, k) => UP.filter(r => r.grade === g && r.kind === k).length;
   const gnm = Object.fromEntries(UP.map(r => [r.grade, r.grade_nm]));
-  root.append(h("h2", {}, "Q3 어디부터 고치나"),
+  root.append(h("h2", {id: "q3"}, "Q3 어디부터 고치나"),
     h("div", {class: "grid2"},
       h("div", {}, h("h3", {}, "Q3-2 등급 × 종류별 승강기 수"),
         table([["등급", r => r, false, v => `${v}. ${gnm[v] ?? ""}`], ["엘리베이터", r => gk(r, "EV"), true, v => v ? num(v) : "–"], ["에스컬레이터", r => gk(r, "ES"), true, v => v ? num(v) : "–"]], grades, 300, {sortable: false}),
@@ -967,11 +1048,13 @@ PAGES.query = {render(root) {
     h("h3", {}, "등급 분포"), hbars(grades.flatMap(g => [["EV", "var(--senior)"], ["ES", "var(--others)"]].map(([k, c]) => ({label: `${g}등급 ${k}`, value: gk(g, k), color: c})))));
   // 부록: 군집(대상별 최신 회차)
   const runs = D.cluster_runs || [], cAll = D.cluster;
-  root.append(h("h2", {}, "부록: 기기 위험군(k-means 군집)"));
+  root.append(h("h2", {id: "cluster"}, "부록: 기기 위험군(k-means 군집)"));
   if (!runs.length) root.append(alertBox("info", "군집 결과가 없습니다."));
   else {
     if (!runs.some(r => r.key === ST.clRun)) ST.clRun = runs[0].key;
-    root.append(cap("군집은 [강의 범위 밖: 모델 일반 지식]이라 정비 순서는 위의 SQL 등급으로 정하고, 군집은 기기들이 어떤 무리로 나뉘는지 설명하는 데만 쓴다. 입력은 연속 연식(일 단위), log(1 + 고장 횟수), log(1 + 피해 추정) 세 개다. 0/1 값인 검사 지적은 공간을 둘로 쪼개 버려서 입력에서 빼고 표에만 참고로 둔다. 고장 0회 기기는 '안전'이 아니라 '3주 동안 고장이 관측되지 않음'이다."));
+    root.append(capList(["군집은 [강의 범위 밖: 모델 일반 지식]이다. 정비 순서는 위의 SQL 등급으로 정하고, 군집은 기기들이 어떤 무리로 나뉘는지 설명하는 데만 쓴다.",
+      "입력: 연속 연식(일 단위), log(1 + 고장 횟수), log(1 + 피해 추정). 0/1 값인 검사 지적은 공간을 둘로 쪼개 입력에서 빼고 표에만 참고로 둔다.",
+      "고장 0회 기기는 '안전'이 아니라 '3주 동안 고장이 관측되지 않음'이다."]));
     const ctl = h("div", {class: "btns", role: "group", "aria-label": "군집 대상"}), out = h("div");
     root.append(ctl, out);
     const color = no => D.colors.series[(no - 1) % D.colors.series.length];
@@ -991,6 +1074,11 @@ PAGES.query = {render(root) {
         table([["위험군", r => r.no, false, (v, r) => `${v}. ${r.nm}`], ["기기", r => r.n, true, v => num(v)], ["연식(년)", r => r.age, true], ["고장(회)", r => r.out, true], ["고장 일수", r => r.days, true],
           [`피해 추정(${who})`, r => r.imp, true, v => num(v)], ["검사 지적(%, 참고)", r => r.insp, true]],
           nos.map(no => { const a = cl[no]; return {no, nm: a[0].cluster_nm, n: a.length, age: mean(a, r => Number(r.age_years_cont)), out: mean(a, r => r.n_outage), days: mean(a, r => r.n_outage_days), imp: mean(a, r => Number(r.impact_sum)), insp: 100 * mean(a, r => r.inspect_issue)}; }), 400, {sortable: false}));
+      const figsFor = (D.cluster_figs?.by_run || {})[run.key] || [];
+      if (figsFor.length) out.append(h("h3", {}, "visualize.py가 그린 군집 산점도"),
+        cap("세 입력 지표를 주성분 분석(PCA)으로 두 축에 눌러 그린 그림이다([강의 범위 밖: 모델 일반 지식]). 별은 위험군의 중심이다. 위 산점도는 실제 연식·고장 횟수 축이라 모양이 다르다."),
+        ...figsFor.map(f => h("figure", {class: "fig"}, h("img", {src: D.cluster_figs.images[f.file], alt: f.caption}),
+          h("figcaption", {}, `${f.caption} · 04_결과/그림/${f.file}`))));
     };
     draw();
   }
@@ -1015,7 +1103,9 @@ PAGES.collect = {render(root) {
     h("div", {class: "grid2"},
       h("div", {}, h("h2", {}, "적재 기록 요약(load_log)"), table([["출처", r => r.source, false, v => h("code", {}, v)], ["결과", r => r.result], ["횟수", r => r.n, true, v => num(v)], ["처음", r => r.first_at, false, v => fmtTs(v)], ["마지막", r => r.last_at, false, v => fmtTs(v)]], ls, 360)),
       h("div", {}, h("h2", {}, "수집 공백"), gaps.length ? table([["마지막 수집", r => r.prev_at, false, v => fmtTs(v)], ["수집 재개", r => r.run_at, false, v => fmtTs(v)], ["공백", r => r.gap_min, true, m => `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`]], gaps, 300) : alertBox("ok", "수집 공백이 없습니다."),
-        cap("공백 동안(PC 꺼짐 등)은 승강기 상태 변화를 관측하지 못했다. 공백을 보간하지 않고 표시만 붙였다(R5)."))));
+        cap("공백 동안(PC 꺼짐 등)은 승강기 상태 변화를 관측하지 못했다. 공백을 보간하지 않고 표시만 붙였다(R5)."))),
+    wbFig("schema_inspector", "MySQL Workbench Schema Inspector — 20개 테이블 물리 저장 현황 (InnoDB · utf8mb4)",
+      "운영 DB의 실제 테이블별 행 수·디스크 용량 증빙. 2025년 원천 ridership(약 199만 행, 데이터 85.6 MiB + 인덱스 27.5 MiB)을 성능용 집계 ridership_profile(9,620행, 448 KiB)로 요약해 약 250배 경량화했다."));
   const ht = D.hourly_total;
   if (ht.length) {
     const slots = [...new Set(ht.map(r => r.hour_slot))].sort((a, b) => a - b), cats = slots.map(SLOTS_LABEL), get = (d, sl) => ht.find(r => r.day_type === d && r.hour_slot === sl);
